@@ -3210,9 +3210,36 @@ static const struct { uint32_t enc; uint32_t fl; } shv_fields[] = {
 	{ VMCS_EXIT_INSTRUCTION_INFO, 0 },
 	{ VMCS_GUEST_LINEAR_ADDRESS, 0 },
 	{ VMCS_GUEST_PHYSICAL_ADDRESS, 0 },	/* 64 bit: anche HIGH nella bitmap */
+	/*
+	 * 19/11/2026 (claude, misura campi-vmread.d con Windows 11 + Hyper-V + WSL2, 90 s): stato guest che l'L1
+	 * LEGGE molto e scrive quasi mai. RO (fase 2 del parere #44: stato guest prima dei controlli): le letture le
+	 * serve l'hardware, le scritture dell'L1 escono come prima e marcano la copia (shvmcs_mark); L0 resta il solo
+	 * scrittore nel VMCS12, quindi la guardia dei RW non c'entra. Letture uscite in 90 s: CR3 1.080.265,
+	 * CS sel/limit/base 133.317 ciascuno, CR0/CR4/RSP ~66.800, altri selettori e basi 66.663 ciascuno.
+	 * Restano fuori (posti finiti, SHV_N <= 32): limiti e AR degli altri segmenti (66.663 ciascuno), DR7
+	 * (713.673, parere #44 §2.2: semantica da verificare) e i controlli (ENTRY_INTR_INFO, PROC_BASED: fase 3).
+	 */
+	{ VMCS_GUEST_CR3, 0 },
+	{ VMCS_GUEST_CR0, 0 },
+	{ VMCS_GUEST_CR4, 0 },
+	{ VMCS_GUEST_RSP, 0 },
+	{ VMCS_GUEST_CS_SELECTOR, 0 },
+	{ VMCS_GUEST_CS_LIMIT, 0 },
+	{ VMCS_GUEST_CS_BASE, 0 },
+	{ VMCS_GUEST_ES_SELECTOR, 0 },
+	{ VMCS_GUEST_SS_SELECTOR, 0 },
+	{ VMCS_GUEST_DS_SELECTOR, 0 },
+	{ VMCS_GUEST_FS_SELECTOR, 0 },
+	{ VMCS_GUEST_GS_SELECTOR, 0 },
+	{ VMCS_GUEST_ES_BASE, 0 },
+	{ VMCS_GUEST_SS_BASE, 0 },
+	{ VMCS_GUEST_DS_BASE, 0 },
+	{ VMCS_GUEST_FS_BASE, 0 },
+	{ VMCS_GUEST_GS_BASE, 0 },
 };
 #define	SHV_N		nitems(shv_fields)
-#define	SHV_ALL		((1U << SHV_N) - 1)
+/* 19/11: calcolato a 64 bit, con 32 campi (1U << 32) non e' definito */
+#define	SHV_ALL		((uint32_t)((1ULL << SHV_N) - 1))
 CTASSERT(SHV_N <= 32);
 static uint32_t shv_rw_mask;		/* bit dei campi RW in shv_fields */
 static uint8_t *shv_rbm, *shv_wbm;	/* bitmap VMREAD/VMWRITE: 1 = esce */
