@@ -3750,6 +3750,11 @@ vmx_exit_process(struct vmx *vmx, struct vmx_vcpu *vcpu, struct vm_exit *vmexit)
 			vcpu->nested->exit_insn_length =
 			    vmcs_read(VMCS_EXIT_INSTRUCTION_LENGTH);
 			vmx_paging_info(&vcpu->nested->exit_paging);
+			/* claude 19/11: VMREAD/VMWRITE con registro senza uscire da vmx_run */
+			if (vmx_nested_insn_fast(vcpu, vmexit, reason & 0xffff)) {
+				handled = HANDLED;
+				break;
+			}
 			vmexit->exitcode = VM_EXITCODE_NESTED;
 		} else
 			vmexit->exitcode = VM_EXITCODE_VMINSN;
