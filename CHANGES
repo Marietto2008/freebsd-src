@@ -1,0 +1,195 @@
+v1.2.13
+=======
+- Misc fixes / updates
+
+v1.2.12
+=======
+- Misc fixes / updates
+
+v1.2.11
+=======
+- Sync with DragonFly
+- Support btime
+- Support link count for directory inode
+- Misc fixes / updates
+
+v1.2.10
+=======
+- Sync with DragonFly
+- Support FIOSEEKDATA / FIOSEEKHOLE
+- Support rw -> ro update
+- Import lib/libutil/mntopts.[ch] from FreeBSD
+ (FreeBSD cda23fc36d22bfa9d57d1a57c0daaeeb86bac94f broke build on 15.0-CURRENT)
+- Minor fixes
+
+v1.2.9
+======
+- Sync with DragonFly
+- Sync with hammer2-fuse
+- Fix zlib panic
+- Minor fixes
+- Misc updates
+
+v1.2.8
+======
+- Minor fixes
+- Misc updates
+
+v1.2.7
+======
+- Sync with DragonFly
+- Misc updates
+
+v1.2.6
+======
+- Misc changes / fixes / cleanup
+
+v1.2.5
+======
+- Sync with DragonFly
+- Misc changes / fixes / cleanup
+
+v1.2.4
+======
+- Add VOP's
+
+v1.2.3
+======
+- Add VOP's
+
+v1.2.2
+======
+- Add VOP's
+- Sync with DragonFly
+
+v1.2.1
+======
+- Add VOP's
+- Reduce diff vs other BSD's
+
+v1.2.0
+======
+- Add VOP's
+
+v1.1.8
+======
+- Add hammer2(8) recover directive
+- Add hammer2(8) recover-relaxed directive
+- Add hammer2(8) recover-file directive
+
+v1.1.7
+======
+- Add hammer2(8) pfs-create directive
+- Add hammer2(8) pfs-delete directive
+- Add hammer2(8) snapshot directive
+- Add hammer2(8) snapshot-debug directive
+- Reduce diff vs other BSD's
+
+v1.1.6
+======
+- Support MNT_UPDATE
+- Add hammer2(8) cleanup directive
+- Add hammer2(8) destroy directive
+- Add hammer2(8) destroy-inum directive
+
+v1.1.5
+======
+- Drop mandatory read-only mount
+- Add hammer2(8) setcomp directive
+- Add hammer2(8) setcheck directive
+- Add hammer2(8) clrcheck directive
+- Add hammer2(8) setcrc32 directive
+- Add hammer2(8) setxxhash64 directive
+- Add hammer2(8) setsha192 directive
+- Minor fix and cleanup
+
+v1.1.4
+======
+- Minor fix and cleanup
+- Add chain reptrack
+
+v1.1.3
+======
+- Support bulkfree
+- Add hammer2(8) hash directive
+- Add hammer2(8) dhash directive
+- Minor cleanup
+
+v1.1.2
+======
+- Add hammer2(8) growfs directive
+- Add hammer2(8) emergency-mode-enable directive
+- Add hammer2(8) emergency-mode-disable directive
+
+v1.1.1
+======
+- Add pseudo bulkfree
+- Add hammer2(8) bulkfree directive
+
+v1.1.0
+======
+- Add fchain
+- Add freemap functions
+
+v1.0.10
+=======
+- Minor fix and cleanup
+- Sync with DragonFly (fix minor memory leak)
+- Reduce diff among FreeBSD / NetBSD / OpenBSD
+
+v1.0.9
+======
+- Minor fix and cleanup
+- Sync with DragonFly
+- Reduce diff among FreeBSD / NetBSD / OpenBSD
+
+v1.0.8
+======
+- Minor fix and cleanup
+- Sync with DragonFly
+- Sync with NetBSD
+- Replace gsb_crc32.c with icrc32.c
+
+v1.0.7
+======
+- Minor fix and cleanup
+- Sync with DragonFly
+- Sync with NetBSD
+- Fix VOP_LOOKUP and VOP_BMAP
+- Makefile: Change WARNS from 3 to 5 where possible
+
+v1.0.6
+======
+- Sync with DragonFly
+- Remove src/sys/fs/hammer2/zlib
+
+v1.0.5
+======
+- README.md: Mention https://github.com/kusumi/makefs
+
+v1.0.4
+======
+- Fix build error on FreeBSD 13.X / i386
+- Unsupport readdir cookies (i.e. NFS itself) if __FreeBSD_version < 1400045
+
+v1.0.3
+======
+- README.md: Mention FreeBSD ports sysutils/hammer2
+
+v1.0.2
+======
+- Remove dist/ directory
+- Add script/install.sh
+- Add script/uninstall.sh
+- README.md: Make clear supported branch
+
+v1.0.1
+======
+- Fix build error for __FreeBSD_version < 1400043
+ https://bugs.freebsd.org/bugzilla/show_bug.cgi?id=267982#c3
+ https://docs.freebsd.org/en/books/porters-handbook/versions
+
+v1.0.0
+======
+- Initial release
+- Add read-only support
