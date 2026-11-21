@@ -1341,7 +1341,7 @@ hammer2_lookup(struct vop_cachedlookup_args *ap)
 			cache_enter(dvp, vp, cnp);
 		return (0);
 	} else if (cnp->cn_namelen == 1 && cnp->cn_nameptr[0] == '.') {
-		VREF(dvp); /* we want ourself, ie "." */
+		vref(dvp); /* we want ourself, ie "." */
 		/*
 		 * When we lookup "." we still can be asked to lock it
 		 * differently.
