@@ -72,6 +72,10 @@ SUBDIR+=	ping
 .endif
 
 SUBDIR.${MK_CCD}+=	ccdconfig
+SUBDIR.${MK_HAMMER2}+=	fsck_hammer2
+SUBDIR.${MK_HAMMER2}+=	hammer2
+SUBDIR.${MK_HAMMER2}+=	mount_hammer2
+SUBDIR.${MK_HAMMER2}+=	newfs_hammer2
 SUBDIR.${MK_HAST}+=	hastctl
 SUBDIR.${MK_HAST}+=	hastd
 SUBDIR.${MK_INET6}+=	rtsol

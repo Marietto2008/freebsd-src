@@ -7,11 +7,11 @@ SRCS=	cmd_bulkfree.c cmd_cleanup.c hammer2_compression.c cmd_debug.c \
 	hammer2_lz4.c main.c ondisk.c print_inode.c subs.c xxhash.c icrc32.c
 MAN=	hammer2.8
 
-.PATH:	../../sys/libkern ../../sys/fs/hammer2 ../../sys/fs/hammer2/xxhash
+.PATH:	${SRCTOP}/sys/libkern ${SRCTOP}/sys/fs/hammer2 ${SRCTOP}/sys/fs/hammer2/xxhash
 
 WARNS=	3
 
-CFLAGS+=	-I../../sys
+CFLAGS+=	-I${SRCTOP}/sys
 CFLAGS+=	-DZLIB_CONST
 
 # error: 'SHA256_xxx' is deprecated [-Werror,-Wdeprecated-declarations]

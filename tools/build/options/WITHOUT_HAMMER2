@@ -1,0 +1,6 @@
+Do not build the HAMMER2 kernel module and the
+.Xr hammer2 8 ,
+.Xr newfs_hammer2 8
+and
+.Xr fsck_hammer2 8
+utilities.

@@ -346,6 +346,13 @@ BROKEN_OPTIONS+=LOADER_IA32
 BROKEN_OPTIONS+=LOADER_GELI LOADER_LUA
 .endif
 
+# HAMMER2 is supported on amd64 only.
+.if ${__T} == "amd64"
+__DEFAULT_YES_OPTIONS+=HAMMER2
+.else
+__DEFAULT_NO_OPTIONS+=HAMMER2
+.endif
+
 # Kernel TLS is enabled by default on amd64, aarch64, powerpc64*, and riscv64*
 .if ${__T} == "aarch64" || ${__T} == "amd64" || ${__T:Mpowerpc64*} != "" || ${__T:Mriscv64*} != ""
 __DEFAULT_YES_OPTIONS+=OPENSSL_KTLS

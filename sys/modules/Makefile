@@ -138,6 +138,7 @@ SUBDIR=	\
 	${_glxsb} \
 	gpio \
 	${_gve} \
+	${_hammer2} \
 	${_hfsts} \
 	hid \
 	${_hpt27xx} \
@@ -455,6 +456,10 @@ SUBDIR=	\
 
 .if ${MK_AUTOFS} != "no" || defined(ALL_MODULES)
 _autofs=	autofs
+.endif
+
+.if ${MK_HAMMER2} != "no" || defined(ALL_MODULES)
+_hammer2=	hammer2
 .endif
 
 .if ${MK_DTRACE} != "no" || defined(ALL_MODULES)
