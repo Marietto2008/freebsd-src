@@ -1161,8 +1161,27 @@ hammer2_truncate_file(hammer2_inode_t *ip, hammer2_key_t nsize)
 	hammer2_mtx_assert_locked(&ip->lock);
 
 	hammer2_mtx_unlock(&ip->lock);
-	if (ip->vp)
+	if (ip->vp) {
+		hammer2_key_t lbase;
+		struct buf *bp;
+		int boff, lblksize;
+
 		vtruncbuf(ip->vp, nsize, hammer2_get_logical());
+		/*
+		 * Unlike DragonFly's nvtruncbuf(), vtruncbuf() leaves the
+		 * buffer that straddles the new EOF as it is (only the
+		 * partial page is zeroed).  Zero the rest of that logical
+		 * block and dirty it, or the old bytes past EOF stay on media
+		 * and reappear when the file is extended again.
+		 */
+		lblksize = hammer2_calc_logical(ip, nsize, &lbase, NULL);
+		boff = (int)(nsize - lbase);
+		if (boff != 0 && bread(ip->vp, lbase / lblksize, lblksize,
+		    NOCRED, &bp) == 0) {
+			bzero((char *)bp->b_data + boff, lblksize - boff);
+			bdwrite(bp);
+		}
+	}
 	hammer2_mtx_ex(&ip->lock);
 	KKASSERT((ip->flags & HAMMER2_INODE_RESIZED) == 0);
 	ip->osize = ip->meta.size;
