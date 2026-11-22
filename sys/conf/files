@@ -3711,7 +3711,7 @@ fs/hammer2/hammer2_subr.c	optional hammer2
 fs/hammer2/hammer2_vfsops.c	optional hammer2
 fs/hammer2/hammer2_vnops.c	optional hammer2
 fs/hammer2/hammer2_xops.c	optional hammer2
-fs/hammer2/xxhash/xxhash.c	optional hammer2
+fs/hammer2/hammer2_xxhash.c	optional hammer2
 fs/mntfs/mntfs_vnops.c		standard
 fs/msdosfs/msdosfs_conv.c	optional msdosfs
 fs/msdosfs/msdosfs_denode.c	optional msdosfs
