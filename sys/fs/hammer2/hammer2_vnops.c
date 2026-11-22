@@ -256,11 +256,12 @@ hammer2_getattr(struct vop_getattr_args *ap)
 	vap->va_flags = ip->meta.uflags;
 	hammer2_time_to_timespec(ip->meta.ctime, &vap->va_ctime);
 	hammer2_time_to_timespec(ip->meta.mtime, &vap->va_mtime);
-#ifdef HAMMER2_ATIME
+	/*
+	 * meta.atime is set at creation and by setattr (utimes(2) and
+	 * utimensat(2)); reads do not update it, as with noatime.  Report it
+	 * rather than mtime, as FreeBSD file systems do.
+	 */
 	hammer2_time_to_timespec(ip->meta.atime, &vap->va_atime);
-#else
-	hammer2_time_to_timespec(ip->meta.mtime, &vap->va_atime); /* return mtime */
-#endif
 	hammer2_time_to_timespec(ip->meta.btime, &vap->va_birthtime);
 	vap->va_gen = 1;
 	vap->va_blocksize = vp->v_mount->mnt_stat.f_iosize;
