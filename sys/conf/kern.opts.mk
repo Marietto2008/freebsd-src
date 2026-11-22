@@ -93,6 +93,13 @@ __DEFAULT_NO_OPTIONS += FDT
 __DEFAULT_YES_OPTIONS += FDT
 .endif
 
+# HAMMER2 is supported on amd64 only (see share/mk/src.opts.mk).
+.if ${MACHINE_CPUARCH} == "amd64"
+__DEFAULT_YES_OPTIONS += HAMMER2
+.else
+__DEFAULT_NO_OPTIONS += HAMMER2
+.endif
+
 __SINGLE_OPTIONS = \
 	INIT_ALL
 
