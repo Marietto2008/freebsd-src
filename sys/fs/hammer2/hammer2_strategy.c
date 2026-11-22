@@ -340,7 +340,7 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch, int clindex)
 
 	lblksize = hammer2_calc_logical(ip, lbase, &lbase, NULL);
 	pblksize = hammer2_calc_physical(ip, lbase);
-	KKASSERT(lblksize <= MAXPHYS);
+	KKASSERT(lblksize <= maxphys);
 	bcopy(bp->b_data, bio_data, lblksize);
 	bp = NULL; /* safety, illegal to access after unlock */
 
