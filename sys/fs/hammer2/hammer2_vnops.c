@@ -2243,12 +2243,21 @@ done:
 	if (error == 0 && tip)
 		hammer2_inode_unlink_finisher(tip, NULL);
 
-	/* Update directory mtimes to represent the something changed. */
+	/*
+	 * Update directory mtimes to represent the something changed, and the
+	 * ctime of both directories and of the renamed inode, as FreeBSD file
+	 * systems do.
+	 */
 	if (update_fdip || update_tdip) {
 		hammer2_update_time(&mtime);
+		if (error == 0) {
+			hammer2_inode_modify(fip);
+			fip->meta.ctime = mtime;
+		}
 		if (update_fdip) {
 			hammer2_inode_modify(fdip);
 			fdip->meta.mtime = mtime;
+			fdip->meta.ctime = mtime;
 			if (fip->meta.type == HAMMER2_OBJTYPE_DIRECTORY &&
 			    fdip->meta.nlinks != 1)
 				--fdip->meta.nlinks;
@@ -2256,6 +2265,7 @@ done:
 		if (update_tdip) {
 			hammer2_inode_modify(tdip);
 			tdip->meta.mtime = mtime;
+			tdip->meta.ctime = mtime;
 			if (fip->meta.type == HAMMER2_OBJTYPE_DIRECTORY &&
 			    tdip->meta.nlinks != 1)
 				++tdip->meta.nlinks;
