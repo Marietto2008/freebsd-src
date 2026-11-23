@@ -1104,13 +1104,18 @@ hammer2_unmount(struct mount *mp, int mntflags)
 	if (pmp == NULL)
 		return (0);
 
-	hammer2_lk_ex(&hammer2_mntlk);
-
 	/*
 	 * If mount initialization proceeded far enough we must flush
 	 * its vnodes and sync the underlying mount points.  Three syncs
 	 * are required to fully flush the filesystem (freemap updates lag
 	 * by one flush, and one extra for safety).
+	 *
+	 * This is done BEFORE taking hammer2_mntlk: vflush() locks this
+	 * mount's vnodes, and holding the global mount lock across it is a
+	 * lock order reversal against dounmount() (vnode -> covered vnode
+	 * -> hammer2_mntlk), reported by WITNESS on every unmount.  Flushing
+	 * and syncing only touch this mount; the global lock is only needed
+	 * by hammer2_unmount_helper() for the mount/PFS lists.
 	 */
 	if (mntflags & MNT_FORCE)
 		flags |= FORCECLOSE;
@@ -1118,7 +1123,7 @@ hammer2_unmount(struct mount *mp, int mntflags)
 		error = vflush(mp, 0, flags, curthread);
 		if (error) {
 			hprintf("vflush failed %d\n", error);
-			goto failed;
+			return (error);
 		}
 		hammer2_sync(mp, MNT_WAIT);
 		hammer2_sync(mp, MNT_WAIT);
@@ -1127,8 +1132,8 @@ hammer2_unmount(struct mount *mp, int mntflags)
 		debug_hprintf("no root inode"); /* failed before allocation */
 	}
 
+	hammer2_lk_ex(&hammer2_mntlk);
 	hammer2_unmount_helper(mp, pmp, NULL);
-failed:
 	hammer2_lk_unlock(&hammer2_mntlk);
 
 	if (TAILQ_EMPTY(&hammer2_mntlist))
