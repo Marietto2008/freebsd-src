@@ -247,6 +247,7 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 {
 	hammer2_pfs_t *pmp = NULL;
 	hammer2_inode_t *iroot;
+	int iroot_locked = 0;	/* new iroot kept locked from hammer2_inode_get() */
 	int i, j;
 
 	/*
@@ -301,14 +302,27 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		}
 	}
 
-	/* Create the PFS's root inode. */
+	/*
+	 * Create the PFS's root inode.
+	 *
+	 * If a chain is passed in, keep the new root inode locked for the
+	 * cluster update below instead of unlocking and re-locking it: the
+	 * caller holds that chain locked, and a blocking re-lock would make
+	 * WITNESS record a chain -> inode order on an inode nobody else can
+	 * see yet.  An already existing iroot (another PFS of a device that is
+	 * already mounted) is still locked below while the chain is held;
+	 * that chain -> inode order is real and is left visible to WITNESS.
+	 */
 	if ((iroot = pmp->iroot) == NULL) {
 		iroot = hammer2_inode_get(pmp, NULL, 1, -1);
 		if (ripdata)
 			iroot->meta = ripdata->meta;
 		pmp->iroot = iroot;
 		hammer2_inode_ref(iroot);
-		hammer2_inode_unlock(iroot);
+		if (chain == NULL)
+			hammer2_inode_unlock(iroot);
+		else
+			iroot_locked = 1;
 	}
 
 	/* Stop here if no chain is passed in. */
@@ -325,8 +339,10 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 	 * Ultimately we want to re-fill these spots but doing so might
 	 * confused running code. XXX
 	 */
-	hammer2_inode_ref(iroot);
-	hammer2_mtx_ex(&iroot->lock);
+	if (!iroot_locked) {
+		hammer2_inode_ref(iroot);
+		hammer2_mtx_ex(&iroot->lock);
+	}
 	j = iroot->cluster.nchains;
 
 	if (j == HAMMER2_MAXCLUSTER) {

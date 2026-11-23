@@ -892,6 +892,7 @@ hammer2_write_file(hammer2_inode_t *ip, struct uio *uio, int ioflag,
 	uint64_t mtime;
 	int lblksize, loff, trivial, endofblk;
 	int modified = 0, seqcount = 0, error = 0;
+	int tr_held = 1;	/* truncate_lock held at the end of the loop */
 
 	KKASSERT(uio->uio_rw == UIO_WRITE);
 	KKASSERT(uio->uio_offset >= 0);
@@ -911,12 +912,10 @@ hammer2_write_file(hammer2_inode_t *ip, struct uio *uio, int ioflag,
 	 *	    vnode level.
 	 */
 	hammer2_mtx_ex(&ip->lock);
-	hammer2_mtx_sh(&ip->truncate_lock);
 	if (ioflag & IO_APPEND)
 		uio->uio_offset = ip->meta.size;
 	if ((ip->meta.uflags & APPEND) &&
 	    uio->uio_offset != (off_t)ip->meta.size) {
-		hammer2_mtx_unlock(&ip->truncate_lock);
 		hammer2_mtx_unlock(&ip->lock);
 		return (EPERM);
 	}
@@ -937,6 +936,14 @@ hammer2_write_file(hammer2_inode_t *ip, struct uio *uio, int ioflag,
 	} else {
 		new_eof = old_eof;
 	}
+	/*
+	 * Lock order is ip->lock -> truncate_lock.  The truncate lock is taken
+	 * only now: hammer2_extend_file() drops and re-takes ip->lock, and
+	 * holding truncate_lock across that was a truncate_lock -> ip->lock
+	 * reversal reported by WITNESS (harmless only because the vnode lock
+	 * serializes writes and truncations).
+	 */
+	hammer2_mtx_sh(&ip->truncate_lock);
 	hammer2_mtx_unlock(&ip->lock);
 
 	/* UIO write loop. */
@@ -1077,6 +1084,9 @@ hammer2_write_file(hammer2_inode_t *ip, struct uio *uio, int ioflag,
 		hammer2_mtx_unlock(&ip->lock);
 	} else if (modified) {
 		hammer2_update_time(&mtime);
+		/* Lock order: ip->lock before truncate_lock (see above). */
+		hammer2_mtx_unlock(&ip->truncate_lock);
+		tr_held = 0;
 		hammer2_mtx_ex(&ip->lock);
 		hammer2_inode_modify(ip);
 		/*
@@ -1092,7 +1102,8 @@ hammer2_write_file(hammer2_inode_t *ip, struct uio *uio, int ioflag,
 		hammer2_mtx_unlock(&ip->lock);
 	}
 	hammer2_trans_assert_strategy(ip->pmp);
-	hammer2_mtx_unlock(&ip->truncate_lock);
+	if (tr_held)
+		hammer2_mtx_unlock(&ip->truncate_lock);
 
 	return (error);
 }
@@ -1187,7 +1198,18 @@ hammer2_truncate_file(hammer2_inode_t *ip, hammer2_key_t nsize)
 			bdwrite(bp);
 		}
 	}
+	/*
+	 * Both callers hold truncate_lock exclusively.  Lock order is
+	 * ip->lock -> truncate_lock, so drop it before re-taking ip->lock
+	 * (same as the write error path).  Re-taking ip->lock while holding
+	 * it was a truncate_lock -> ip->lock reversal reported by WITNESS;
+	 * the window without either lock is covered by the exclusive vnode
+	 * lock the caller holds, which the code above already relies on.
+	 */
+	hammer2_mtx_assert_locked(&ip->truncate_lock);
+	hammer2_mtx_unlock(&ip->truncate_lock);
 	hammer2_mtx_ex(&ip->lock);
+	hammer2_mtx_ex(&ip->truncate_lock);
 	KKASSERT((ip->flags & HAMMER2_INODE_RESIZED) == 0);
 	ip->osize = ip->meta.size;
 	ip->meta.size = nsize;

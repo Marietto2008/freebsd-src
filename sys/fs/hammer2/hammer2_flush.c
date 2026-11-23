@@ -1290,7 +1290,8 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 		    j, (long long)hmp->volsync.volu_size);
 
 		blkno = ((off_t)j * HAMMER2_ZONE_BYTES64) / DEV_BSIZE;
-		bp = getblk(hmp->devvp, blkno, HAMMER2_VOLUME_BYTES, 0, 0, 0);
+		bp = getblk(hmp->devvp, blkno, HAMMER2_VOLUME_BYTES, 0, 0,
+		    GB_NOWITNESS);	/* device buffer: see hammer2_bread() */
 		atomic_clear_int(&hmp->vchain.flags, HAMMER2_CHAIN_VOLUMESYNC);
 		bcopy(&hmp->volsync, bp->b_data, HAMMER2_VOLUME_BYTES);
 		vol_error = bwrite(bp);

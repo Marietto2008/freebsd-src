@@ -156,6 +156,14 @@ hammer2_io_alloc(hammer2_dev_t *hmp, hammer2_off_t data_off, uint8_t btype,
 	return (dio);
 }
 
+/*
+ * Buffers of the underlying device are locked GB_NOWITNESS (like FFS does for
+ * snapshot buffers).  WITNESS has one class, "bufwait", for every buffer, so
+ * the normal layering -- a file's logical buffer, then a chain lock, then the
+ * device buffer holding the chain's media -- showed up as a bufwait -> h2ch
+ * -> bufwait reversal.  Only the order check is skipped; the lock is still
+ * recorded, so brelse() and lock assertions work as usual.
+ */
 static int
 hammer2_bread(hammer2_dev_t *hmp, hammer2_io_t *dio, daddr_t lblkno, int hce)
 {
@@ -166,9 +174,11 @@ hammer2_bread(hammer2_dev_t *hmp, hammer2_io_t *dio, daddr_t lblkno, int hce)
 		peof = (dio->pbase + HAMMER2_SEGMASK64) & ~HAMMER2_SEGMASK64;
 		peof -= dio->dbase;
 		error = cluster_read(dio->devvp, peof, lblkno, dio->psize,
-		    NOCRED, HAMMER2_PBUFSIZE * hce, hce, 0, &dio->bp);
+		    NOCRED, HAMMER2_PBUFSIZE * hce, hce, GB_NOWITNESS,
+		    &dio->bp);
 	} else {
-		error = bread(dio->devvp, lblkno, dio->psize, NOCRED, &dio->bp);
+		error = bread_gb(dio->devvp, lblkno, dio->psize, NOCRED,
+		    GB_NOWITNESS, &dio->bp);
 	}
 	hammer2_inc_iostat(&hmp->iostat_read, dio->btype, dio->psize);
 
@@ -236,7 +246,7 @@ hammer2_io_getblk(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase, int lsize,
 		case HAMMER2_DOP_NEW:
 		case HAMMER2_DOP_NEWNZ:
 			dio->bp = getblk(dio->devvp, lblkno, dio->psize, 0, 0,
-			    0);
+			    GB_NOWITNESS);
 			if (op == HAMMER2_DOP_NEW)
 				bzero(dio->bp->b_data, dio->psize);
 			dio->refs |= HAMMER2_DIO_DIRTY;

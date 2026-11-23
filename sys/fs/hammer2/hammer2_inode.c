@@ -774,7 +774,17 @@ again:
 	nip->refs = 1;
 	hammer2_mtx_init_recurse(&nip->lock, "h2ip");
 	hammer2_mtx_init(&nip->truncate_lock, "h2ip_tr");
-	hammer2_mtx_ex(&nip->lock);
+	/*
+	 * nip was just allocated and is not on the inum hash yet, so nobody
+	 * else can hold its lock: take it with a try-lock, which cannot fail.
+	 * Callers may hold chain locks here; a blocking lock would make
+	 * WITNESS record a chain -> inode order, the reverse of the normal
+	 * inode -> chain order, although no deadlock is possible on an
+	 * unpublished inode.  The existing-inode path above already uses a
+	 * try-lock and drops the chains before blocking.
+	 */
+	if (hammer2_mtx_ex_try(&nip->lock) != 0)
+		hpanic("cannot lock a newly allocated inode");
 	TAILQ_INIT(&nip->depend_static.sideq);
 	cluster_init_vn(&nip->clusterw);
 

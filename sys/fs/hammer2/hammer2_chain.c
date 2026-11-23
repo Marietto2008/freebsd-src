@@ -198,8 +198,25 @@ void
 hammer2_chain_init(hammer2_chain_t *chain)
 {
 	RB_INIT(&chain->core.rbtree);
-	hammer2_mtx_init_recurse(&chain->lock, "h2ch");
-	hammer2_mtx_init(&chain->diolk, "h2ch_dio");
+	/*
+	 * Freemap chains get their own lock names, which are their own
+	 * WITNESS classes.  They form a separate tree that is only locked
+	 * from the allocator, while a normal chain (and its dio lock) is
+	 * being modified; with a single "h2ch" class WITNESS reported that
+	 * normal nesting as a reversal (h2ch -> h2ch_dio -> h2ch).
+	 */
+	switch (chain->bref.type) {
+	case HAMMER2_BREF_TYPE_FREEMAP:
+	case HAMMER2_BREF_TYPE_FREEMAP_NODE:
+	case HAMMER2_BREF_TYPE_FREEMAP_LEAF:
+		hammer2_mtx_init_recurse(&chain->lock, "h2ch_fm");
+		hammer2_mtx_init(&chain->diolk, "h2ch_fm_dio");
+		break;
+	default:
+		hammer2_mtx_init_recurse(&chain->lock, "h2ch");
+		hammer2_mtx_init(&chain->diolk, "h2ch_dio");
+		break;
+	}
 	hammer2_lk_init(&chain->inp_lock, "h2ch_inp");
 	hammer2_lkc_init(&chain->inp_cv, "h2ch_inp_cv");
 	hammer2_spin_init(&chain->core.spin, "h2ch_core");
