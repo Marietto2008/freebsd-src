@@ -152,10 +152,43 @@ hammer2_reclaim(struct vop_reclaim_args *ap)
 }
 
 /*
- * Currently this function synchronizes the front-end inode state to the
- * backend chain topology, then flushes the inode's chain and sub-topology
- * to backend media.  This function does not flush the root topology down to
- * the inode.
+ * Make an fsync durable: sync the whole PFS down to the volume header.
+ *
+ * Flushing the inode's own chains is not enough.  A new inode is not even
+ * inserted into the tree before the next filesystem sync (INODE_CREATING),
+ * and the blocks written for an existing inode stay unreachable until a
+ * flush rewrites the topology above them and the volume header.  Mount-time
+ * recovery only repairs the freemap, so after a crash the volume comes back
+ * at the last full sync and every fsync since then is lost.
+ *
+ * The vnode lock is dropped across the sync: hammer2_vfs_sync_pmp() needs
+ * to vget() every dirty vnode, this one included, and would restart forever
+ * on a vnode we hold.  vfs_busy() keeps the PFS from being unmounted (and
+ * freed) meanwhile; if an unmount is already in progress, it syncs anyway.
+ */
+static int
+hammer2_fsync_volume(struct vnode *vp)
+{
+	struct mount *mp = vp->v_mount;
+	int error, ltype;
+
+	if (mp == NULL || vfs_busy(mp, MBF_NOWAIT) != 0)
+		return (0);
+	ltype = VOP_ISLOCKED(vp);
+	VOP_UNLOCK(vp);
+	error = hammer2_vfs_sync_pmp(MPTOPMP(mp), MNT_WAIT);
+	vfs_unbusy(mp);
+	vn_lock(vp, ltype | LK_RETRY);
+	if (error == 0 && VN_IS_DOOMED(vp))
+		error = EBADF;
+	return (error);
+}
+
+/*
+ * This function synchronizes the front-end inode state to the backend chain
+ * topology and flushes the inode's chain and sub-topology to backend media.
+ * For a waiting fsync it then syncs the PFS root topology down to the inode
+ * (hammer2_fsync_volume()), which is what makes the data survive a crash.
  */
 static int
 hammer2_fsync(struct vop_fsync_args *ap)
@@ -197,6 +230,16 @@ hammer2_fsync(struct vop_fsync_args *ap)
 
 	hammer2_inode_unlock(ip);
 	hammer2_trans_done(ip->pmp, 0);
+
+	/*
+	 * Only for a waiting fsync (fsync(2), fdatasync(2)), not for
+	 * the syncer's MNT_LAZY/MNT_NOWAIT passes.  A doomed vnode is being
+	 * reclaimed (vgonel() -> vinvalbuf(V_SAVE) -> VOP_FSYNC) and its lock
+	 * must not be dropped.
+	 */
+	if (error1 == 0 && ap->a_waitfor == MNT_WAIT && !VN_IS_DOOMED(vp) &&
+	    (vp->v_mount->mnt_flag & MNT_RDONLY) == 0)
+		error1 = hammer2_fsync_volume(vp);
 
 	return (error1);
 }
