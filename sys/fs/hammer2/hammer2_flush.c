@@ -69,6 +69,7 @@ typedef struct hammer2_flush_info hammer2_flush_info_t;
 
 static int hammer2_flush_core(hammer2_flush_info_t *, hammer2_chain_t *, int);
 static int hammer2_flush_recurse(hammer2_chain_t *, void *);
+static int hammer2_flush_pending(hammer2_chain_t *, void *);
 
 /*
  * Any per-pfs transaction initialization goes here.
@@ -508,7 +509,29 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 		hammer2_spin_ex(&chain->core.spin);
 		RB_SCAN(hammer2_chain_tree, &chain->core.rbtree, NULL,
 		    hammer2_flush_recurse, info);
-		if (chain->flags & HAMMER2_CHAIN_ONFLUSH) {
+		if (chain->bref.type == HAMMER2_BREF_TYPE_FREEMAP ||
+		    chain->bref.type == HAMMER2_BREF_TYPE_FREEMAP_NODE) {
+			/*
+			 * Freemap blocks rotate through HAMMER2_NFREEMAPS
+			 * reserved copies, one per copy-on-write (see
+			 * hammer2_freemap_reserve()).  The freemaps of all
+			 * four volume headers stay intact only if each block
+			 * is written at most once per fchain flush, so do not
+			 * rescan: a child modified again after its write
+			 * stays MODIFIED for the next flush.  Rescanning used
+			 * to write a leaf up to four times per flush; the
+			 * eighth copy-on-write after the oldest volume header
+			 * then overwrote that header's freemap.
+			 *
+			 * Recompute ONFLUSH from the children instead.  Our
+			 * own blockref updates set it spuriously: the
+			 * hammer2_chain_modify() of a child's parent calls
+			 * hammer2_chain_setflush() on the grandparent.
+			 */
+			atomic_clear_int(&chain->flags, HAMMER2_CHAIN_ONFLUSH);
+			RB_SCAN(hammer2_chain_tree, &chain->core.rbtree, NULL,
+			    hammer2_flush_pending, chain);
+		} else if (chain->flags & HAMMER2_CHAIN_ONFLUSH) {
 			atomic_clear_int(&chain->flags, HAMMER2_CHAIN_ONFLUSH);
 			RB_SCAN(hammer2_chain_tree, &chain->core.rbtree, NULL,
 			    hammer2_flush_recurse, info);
@@ -957,6 +980,23 @@ done:
 	KKASSERT(chain->refs > 0);
 
 	return (retry);
+}
+
+/*
+ * RB_SCAN callback for freemap parents (see hammer2_flush_core()).  Called
+ * with parent->core.spin held, never releases it.  Re-flag the parent
+ * ONFLUSH if a child still needs flushing, and stop at the first one.
+ */
+static int
+hammer2_flush_pending(hammer2_chain_t *child, void *data)
+{
+	hammer2_chain_t *parent = data;
+
+	if (child->flags & HAMMER2_CHAIN_FLUSH_MASK) {
+		atomic_set_int(&parent->flags, HAMMER2_CHAIN_ONFLUSH);
+		return (-1);
+	}
+	return (0);
 }
 
 /*
