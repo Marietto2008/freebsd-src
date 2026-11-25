@@ -705,7 +705,8 @@ hammer2_ioctl_bulkfree_scan(hammer2_inode_t *ip, void *data)
 	hammer2_dev_t *hmp;
 	hammer2_pfs_t *pmp;
 	hammer2_chain_t *vchain;
-	int error = 0, didsnap, etmp, i;
+	uint64_t hdrsnap;
+	int error = 0, didsnap, etmp, i, n, freeok;
 
 	ip = ip->pmp->iroot;
 
@@ -724,22 +725,49 @@ hammer2_ioctl_bulkfree_scan(hammer2_inode_t *ip, void *data)
 	 */
 	hammer2_lk_ex(&hmp->bflk);
 
-	/* Sync all mounts related to the media. */
-	hammer2_lk_ex(&hammer2_mntlk);
-	TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
-		for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
-			if (pmp->pfs_hmps[i] != hmp)
-				continue;
-			etmp = hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
-			if (etmp && (error == 0 || error == ENOSPC))
-				error = etmp;
-			break;
+	/*
+	 * Sync all mounts related to the media.
+	 *
+	 * A block staged (11 -> 10) by the previous pass was unreferenced in
+	 * that pass's snapshot, but the volume headers written up to the
+	 * snapshot may still reference it, and the mount code may choose any
+	 * of the last HAMMER2_NUM_VOLHDRS headers.  Freeing it (10 -> 00)
+	 * lets it be reallocated and overwritten while such a header is
+	 * still on the media, which corrupts that volume root.  So keep
+	 * syncing until HAMMER2_NUM_VOLHDRS headers have been written since
+	 * the previous snapshot.  A sync writes a header only if something
+	 * changed: after HAMMER2_NUM_VOLHDRS syncs give up and let this pass
+	 * defer its frees instead.
+	 */
+	for (n = 0; n < HAMMER2_NUM_VOLHDRS; ++n) {
+		hammer2_lk_ex(&hammer2_mntlk);
+		TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
+			for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
+				if (pmp->pfs_hmps[i] != hmp)
+					continue;
+				etmp = hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
+				if (etmp && (error == 0 || error == ENOSPC))
+					error = etmp;
+				break;
+			}
 		}
+		hammer2_lk_unlock(&hammer2_mntlk);
+		if (error ||
+		    hmp->volhdr_count >= hmp->bulkfree_hdrsnap +
+		    HAMMER2_NUM_VOLHDRS)
+			break;
 	}
-	hammer2_lk_unlock(&hammer2_mntlk);
 
 	if (error && error != ENOSPC)
 		goto failed;
+
+	/*
+	 * On ENOSPC free staged blocks anyway: the syncs cannot write the
+	 * headers that would allow it, and without frees the media stays
+	 * full.
+	 */
+	freeok = error != 0 ||
+	    hmp->volhdr_count >= hmp->bulkfree_hdrsnap + HAMMER2_NUM_VOLHDRS;
 
 	/*
 	 * If we have an ENOSPC error we have to bulkfree on the live
@@ -755,6 +783,11 @@ hammer2_ioctl_bulkfree_scan(hammer2_inode_t *ip, void *data)
 		vchain = hammer2_chain_bulksnap(hmp);
 		didsnap = 1;
 	}
+	/*
+	 * Read after the snapshot: the headers referencing a block the
+	 * snapshot no longer references are among the first hdrsnap ones.
+	 */
+	hdrsnap = hmp->volhdr_count;
 
 	/*
 	 * Normal bulkfree operations do not require a transaction because
@@ -766,7 +799,8 @@ hammer2_ioctl_bulkfree_scan(hammer2_inode_t *ip, void *data)
 	 */
 	if (didsnap == 0)
 		hammer2_trans_init(hmp->spmp, HAMMER2_TRANS_ISFLUSH);
-	error = hammer2_bulkfree_pass(hmp, vchain, bfi);
+	error = hammer2_bulkfree_pass(hmp, vchain, bfi, freeok);
+	hmp->bulkfree_hdrsnap = hdrsnap;
 	if (didsnap) {
 		hammer2_chain_bulkdrop(vchain);
 	} else {

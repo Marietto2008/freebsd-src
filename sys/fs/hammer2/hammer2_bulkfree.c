@@ -53,6 +53,8 @@ typedef struct hammer2_bulkfree_info {
 	hammer2_bmap_data_t	*bmap;
 	int			depth;
 	long			count_10_00; /* staged->free */
+	long			count_10_deferred; /* staged, free deferred */
+	int			freeok;	/* staged->free allowed */
 	long			count_11_10; /* allocated->staged */
 	long			count_00_11; /* (should not happen) */
 	long			count_01_11; /* (should not happen) */
@@ -413,9 +415,14 @@ hammer2_bulkfree_uninit(hammer2_dev_t *hmp)
 {
 }
 
+/*
+ * freeok is 0 when the staged blocks may still be referenced by one of the
+ * volume headers on the media (see hammer2_ioctl_bulkfree_scan()): the
+ * pass then leaves them staged (10) for a later pass to free.
+ */
 int
 hammer2_bulkfree_pass(hammer2_dev_t *hmp, hammer2_chain_t *vchain,
-    hammer2_ioc_bulkfree_t *bfi)
+    hammer2_ioc_bulkfree_t *bfi, int freeok)
 {
 	hammer2_bulkfree_info_t cbinfo;
 	hammer2_chain_save_t *save;
@@ -437,6 +444,7 @@ hammer2_bulkfree_pass(hammer2_dev_t *hmp, hammer2_chain_t *vchain,
 	 * hammer2 utility, 32K-aligned.
 	 */
 	bzero(&cbinfo, sizeof(cbinfo));
+	cbinfo.freeok = freeok;
 	size = (bfi->size + HAMMER2_FREEMAP_LEVELN_PSIZE - 1) &
 	    ~(size_t)(HAMMER2_FREEMAP_LEVELN_PSIZE - 1);
 
@@ -627,6 +635,8 @@ hammer2_bulkfree_pass(hammer2_dev_t *hmp, hammer2_chain_t *vchain,
 		if (error & HAMMER2_ERROR_CHECK)
 			hprintf("    WARNING: encountered CRC errors\n");
 		hprintf("    transition->free   %ld\n", cbinfo.count_10_00);
+		hprintf("    free deferred      %ld\n",
+		    cbinfo.count_10_deferred);
 		hprintf("    transition->staged %ld\n", cbinfo.count_11_10);
 		hprintf("    ERR(00)->allocated %ld\n", cbinfo.count_00_11);
 		hprintf("    ERR(01)->allocated %ld\n", cbinfo.count_01_11);
@@ -1022,6 +1032,10 @@ h2_bulkfree_sync_adjust(hammer2_bulkfree_info_t *cbinfo, hammer2_off_t data_off,
 					    "m=00/l=01\n");
 					break;
 				case 2:	/* 10 -> 00 */
+					if (cbinfo->freeok == 0) {
+						++cbinfo->count_10_deferred;
+						break;
+					}
 					live->bitmapq[bindex] &=
 					    ~((hammer2_bitmap_t)2 << scount);
 					live->avail +=

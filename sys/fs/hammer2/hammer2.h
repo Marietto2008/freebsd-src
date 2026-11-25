@@ -839,6 +839,8 @@ struct hammer2_dev {
 	int			mount_count;	/* number of actively mounted PFSs */
 	int			nvolumes;	/* total number of volumes */
 	int			volhdrno;	/* last volhdrno written */
+	uint64_t		volhdr_count;	/* volume headers written */
+	uint64_t		bulkfree_hdrsnap; /* volhdr_count at last bulkfree snapshot */
 	int			iofree_count;
 	int			io_iterator;
 	hammer2_lk_t		vollk;		/* lockmgr lock */
@@ -969,7 +971,7 @@ int hammer2_xop_collect(hammer2_xop_head_t *, int);
 void hammer2_bulkfree_init(hammer2_dev_t *);
 void hammer2_bulkfree_uninit(hammer2_dev_t *);
 int hammer2_bulkfree_pass(hammer2_dev_t *, hammer2_chain_t *,
-    struct hammer2_ioc_bulkfree *);
+    struct hammer2_ioc_bulkfree *, int);
 
 /* hammer2_chain.c */
 int hammer2_chain_cmp(const hammer2_chain_t *, const hammer2_chain_t *);

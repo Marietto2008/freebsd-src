@@ -1375,6 +1375,8 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 		hmp->volhdrno = j;
 		if (vol_error)
 			fsync_error = vol_error;
+		else
+			++hmp->volhdr_count;	/* see hammer2_ioctl_bulkfree_scan() */
 	}
 	if (flush_error)
 		total_error = flush_error;
