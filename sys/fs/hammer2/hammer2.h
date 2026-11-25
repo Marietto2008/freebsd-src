@@ -1268,8 +1268,12 @@ hammer2_xop_gdata(hammer2_xop_head_t *xop)
 
 	if (focus->dio) {
 		hammer2_mtx_sh(&focus->diolk);
-		if ((xop->focus_dio = focus->dio) != NULL)
-			atomic_add_32(&xop->focus_dio->refs, 1);
+		if ((xop->focus_dio = focus->dio) != NULL) {
+			/* refs is only updated under dio->lock */
+			hammer2_mtx_ex(&xop->focus_dio->lock);
+			++xop->focus_dio->refs;
+			hammer2_mtx_unlock(&xop->focus_dio->lock);
+		}
 		data = focus->data;
 		hammer2_mtx_unlock(&focus->diolk);
 	} else {
