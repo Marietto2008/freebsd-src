@@ -1977,8 +1977,12 @@ hammer2_chain_repparent(hammer2_chain_t **chainp, int flags)
 	 * To deal with this we install a reptrack structure in the parent
 	 * This reptrack structure 'owns' the parent ref and will automatically
 	 * migrate to the parent's parent if the parent is deleted permanently.
+	 *
+	 * reptrack lives on the stack, which is not zeroed: initialize its
+	 * lock with SX_NEW so that leftover bytes are not taken for a lock
+	 * already initialized, and destroy it before returning.
 	 */
-	hammer2_spin_init(&reptrack.spin, "h2_rep");
+	sx_init_flags(&reptrack.spin, "h2_rep", SX_NEW);
 	reptrack.chain = parent;
 	hammer2_chain_ref(parent); /* for the reptrack */
 
@@ -2023,6 +2027,7 @@ hammer2_chain_repparent(hammer2_chain_t **chainp, int flags)
 		repp = &(*repp)->next;
 	*repp = reptrack.next;
 	hammer2_spin_unex(&parent->core.spin);
+	hammer2_spin_destroy(&reptrack.spin);
 
 	hammer2_chain_drop(parent); /* reptrack ref */
 	*chainp = parent; /* return parent lock+ref */
@@ -2063,6 +2068,7 @@ hammer2_chain_repchange(hammer2_chain_t *parent, hammer2_chain_t *chain)
 		reptrack->chain = parent;
 		reptrack->next = parent->core.reptrack;
 		parent->core.reptrack = reptrack;
+		hammer2_spin_unex(&reptrack->spin);
 		hammer2_chain_ref(parent); /* reptrack */
 
 		hammer2_spin_unex(&chain->core.spin);
