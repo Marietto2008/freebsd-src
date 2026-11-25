@@ -163,6 +163,8 @@ struct hammer2_io {
 	int			error;
 	uint64_t		dedup_valid;	/* valid for dedup operation */
 	uint64_t		dedup_alloc;	/* allocated / de-dupable */
+	TAILQ_ENTRY(hammer2_io)	scentry;	/* hmp->iosc_list (SETCHECK) */
+	int			onsclist;	/* on hmp->iosc_list */
 };
 
 struct hammer2_io_hash {
@@ -175,6 +177,7 @@ typedef struct hammer2_io_hash	hammer2_io_hash_t;
 #define HAMMER2_DIO_GOOD	0x40000000U	/* dio->bp is stable */
 #define HAMMER2_DIO_DIRTY	0x10000000U	/* flush last drop */
 #define HAMMER2_DIO_FLUSH	0x08000000U	/* immediate flush */
+#define HAMMER2_DIO_SETCHECK	0x04000000U	/* checked content not yet bdwrite */
 #define HAMMER2_DIO_MASK	0x00FFFFFFU
 
 struct hammer2_inum_hash {
@@ -826,6 +829,8 @@ struct hammer2_dev {
 	hammer2_devvp_list_t	devvp_list;	/* list of device vnodes including *devvp */
 	hammer2_io_hash_t	iohash[HAMMER2_IOHASH_SIZE];
 	hammer2_mtx_t		iohash_lock;
+	struct mtx		iosc_mtx;	/* protects iosc_list, onsclist */
+	TAILQ_HEAD(, hammer2_io) iosc_list;	/* dios with DIO_SETCHECK */
 	hammer2_pfs_t		*spmp;		/* super-root pmp for transactions */
 	struct vnode		*devvp;		/* device vnode for root volume */
 	hammer2_chain_t		vchain;		/* anchor chain (topology) */
@@ -925,6 +930,7 @@ extern int hammer2_count_inode_allocated;
 extern int hammer2_count_chain_allocated;
 extern int hammer2_count_chain_modified;
 extern int hammer2_count_scan_advanced;
+extern int hammer2_count_dio_pinned_writes;
 extern int hammer2_count_dio_allocated;
 extern int hammer2_dio_limit;
 extern int hammer2_bulkfree_tps;
@@ -1094,6 +1100,8 @@ void hammer2_io_bawrite(hammer2_io_t **);
 void hammer2_io_bdwrite(hammer2_io_t **);
 int hammer2_io_bwrite(hammer2_io_t **);
 void hammer2_io_setdirty(hammer2_io_t *);
+void hammer2_io_setcheck(hammer2_io_t *);
+int hammer2_io_flush_pinned(hammer2_dev_t *);
 void hammer2_io_brelse(hammer2_io_t **);
 void hammer2_io_bqrelse(hammer2_io_t **);
 uint64_t hammer2_dedup_mask(hammer2_io_t *, hammer2_off_t, u_int);

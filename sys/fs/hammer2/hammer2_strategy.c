@@ -767,6 +767,7 @@ hammer2_compress_and_write(char *data, hammer2_inode_t *ip,
 			 */
 			atomic_clear_int(&chain->flags, HAMMER2_CHAIN_INITIAL);
 			hammer2_dedup_record(chain, dio, bdata);
+			hammer2_io_setcheck(dio);	/* see hammer2_io_flush_pinned() */
 			/* Now write the related dio. */
 			if (ioflag & IO_SYNC)
 				hammer2_io_bwrite(&dio);
@@ -938,6 +939,7 @@ hammer2_write_bp(hammer2_chain_t *chain, char *data, int ioflag, int pblksize,
 		 */
 		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_INITIAL);
 		hammer2_dedup_record(chain, dio, bdata);
+		hammer2_io_setcheck(dio);	/* see hammer2_io_flush_pinned() */
 		/* Now write the related dio. */
 		if (ioflag & IO_SYNC)
 			hammer2_io_bwrite(&dio);

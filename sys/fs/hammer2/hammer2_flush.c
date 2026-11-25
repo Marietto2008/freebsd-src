@@ -751,6 +751,8 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 			 * then, as well).
 			 */
 			hammer2_chain_setcheck(chain, chain->data);
+			if (chain->dio)
+				hammer2_io_setcheck(chain->dio);
 			break;
 		case HAMMER2_BREF_TYPE_DIRENT:
 			/*
@@ -758,8 +760,11 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 			 * the filename for filenames <= 64 bytes, don't blow
 			 * it up!
 			 */
-			if (chain->bytes)
+			if (chain->bytes) {
 				hammer2_chain_setcheck(chain, chain->data);
+				if (chain->dio)
+					hammer2_io_setcheck(chain->dio);
+			}
 			break;
 		case HAMMER2_BREF_TYPE_INODE:
 			/*
@@ -782,6 +787,8 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 				/* Can't be mounted as a PFS. */
 			}
 			hammer2_chain_setcheck(chain, chain->data);
+			if (chain->dio)
+				hammer2_io_setcheck(chain->dio);
 			break;
 		default:
 			hpanic("bad blockref type %d", chain->bref.type);
@@ -1180,6 +1187,7 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 	struct buf *bp;
 	struct bio *bio;
 	int flush_error = 0, fsync_error = 0, total_error = 0, vol_error = 0;
+	int pin_error;
 	int j, xflags, ispfsroot = 0;
 	daddr_t blkno;
 
@@ -1315,8 +1323,17 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 	 * We can't safely flush the volume header until we have
 	 * flushed any device buffers which have built up.
 	 *
+	 * Buffers still held by a dio are not B_DELWRI yet and
+	 * VOP_FSYNC does not see them: write those whose content a
+	 * parent's check code records first (hammer2_io_setcheck()).
+	 * A dio released after that is B_DELWRI and VOP_FSYNC writes
+	 * it, so this must come before, not after.
+	 *
 	 * XXX this isn't being incremental
 	 */
+	pin_error = hammer2_io_flush_pinned(hmp);
+	if (pin_error)
+		hprintf("pinned dio write error %d\n", pin_error);
 	TAILQ_FOREACH(e, &hmp->devvp_list, entry) {
 		devvp = e->devvp;
 		KKASSERT(devvp);
@@ -1328,6 +1345,9 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 			    "device \"%s\"\n",
 			    fsync_error, flush_error, e->path);
 	}
+	/* A failed pinned write must also keep the volume header back. */
+	if (fsync_error == 0)
+		fsync_error = pin_error;
 
 	/*
 	 * The flush code sets CHAIN_VOLUMESYNC to indicate that the

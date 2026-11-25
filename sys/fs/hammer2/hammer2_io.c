@@ -37,6 +37,12 @@
 
 #include "hammer2.h"
 
+#include <sys/bio.h>
+#include <sys/lock.h>
+#include <sys/mutex.h>
+
+#include <geom/geom.h>
+
 #define HAMMER2_DOP_READ	1
 #define HAMMER2_DOP_NEW		2
 #define HAMMER2_DOP_NEWNZ	3
@@ -71,6 +77,8 @@ hammer2_io_hash_init(hammer2_dev_t *hmp)
 		hash = &hmp->iohash[i];
 		hammer2_spin_init(&hash->spin, "h2dev_io");
 	}
+	mtx_init(&hmp->iosc_mtx, "h2io_sc", NULL, MTX_DEF);
+	TAILQ_INIT(&hmp->iosc_list);
 }
 
 void
@@ -83,6 +91,8 @@ hammer2_io_hash_destroy(hammer2_dev_t *hmp)
 		hash = &hmp->iohash[i];
 		hammer2_spin_destroy(&hash->spin);
 	}
+	KASSERT(TAILQ_EMPTY(&hmp->iosc_list), ("hammer2: dio left on iosc_list"));
+	mtx_destroy(&hmp->iosc_mtx);
 }
 
 /*
@@ -317,7 +327,23 @@ hammer2_io_putblk(hammer2_io_t **diop)
 	orefs = dio->refs;
 	if ((dio->refs & HAMMER2_DIO_MASK) == 1) {
 		dio->refs--;
-		dio->refs &= ~(HAMMER2_DIO_GOOD | HAMMER2_DIO_DIRTY);
+		dio->refs &= ~(HAMMER2_DIO_GOOD | HAMMER2_DIO_DIRTY |
+		    HAMMER2_DIO_SETCHECK);
+		/*
+		 * The buffer goes to bdwrite() below, where VOP_FSYNC(devvp)
+		 * finds it: hammer2_io_flush_pinned() no longer has to.  A
+		 * dio on iosc_list always has SETCHECK (both change under
+		 * dio->lock), so only those take iosc_mtx.
+		 */
+		if (orefs & HAMMER2_DIO_SETCHECK) {
+			mtx_lock(&dio->hmp->iosc_mtx);
+			if (dio->onsclist) {
+				TAILQ_REMOVE(&dio->hmp->iosc_list, dio,
+				    scentry);
+				dio->onsclist = 0;
+			}
+			mtx_unlock(&dio->hmp->iosc_mtx);
+		}
 	} else {
 		dio->refs--;
 		hammer2_mtx_unlock(&dio->lock);
@@ -495,6 +521,121 @@ hammer2_io_setdirty(hammer2_io_t *dio)
 	hammer2_io_setflags(dio, HAMMER2_DIO_DIRTY);
 }
 
+/*
+ * The caller has just recorded the check code of a block in dio
+ * (hammer2_chain_setcheck()): a parent written later refers to this
+ * content, so it must reach the media before the next volume header.
+ *
+ * The buffer only becomes B_DELWRI, and so visible to VOP_FSYNC(devvp),
+ * on the last release of the dio.  Another thread holding another chain
+ * of the same 64KB buffer can keep the dio referenced past the volume
+ * header.  Flag the dio and queue it; hammer2_io_flush_pinned() writes
+ * the ones still referenced before the header.
+ */
+void
+hammer2_io_setcheck(hammer2_io_t *dio)
+{
+	hammer2_dev_t *hmp = dio->hmp;
+
+	hammer2_mtx_ex(&dio->lock);
+	dio->refs |= HAMMER2_DIO_SETCHECK;
+	mtx_lock(&hmp->iosc_mtx);
+	if (dio->onsclist == 0) {
+		TAILQ_INSERT_TAIL(&hmp->iosc_list, dio, scentry);
+		dio->onsclist = 1;
+	}
+	mtx_unlock(&hmp->iosc_mtx);
+	hammer2_mtx_unlock(&dio->lock);
+}
+
+#define HAMMER2_PINNED_BATCH	32
+
+/*
+ * Write the buffers of the dios queued by hammer2_io_setcheck() that are
+ * still referenced, so that every block whose check code a parent records
+ * is on the media before the volume header.  Called by the volume flush
+ * before VOP_FSYNC(devvp): a dio released after this point is B_DELWRI
+ * and VOP_FSYNC writes it.
+ *
+ * Writing the whole 64KB buffer while other threads modify other blocks
+ * of it is harmless: a block being modified was allocated by a copy-on-
+ * write that no volume header references yet.  We hold a reference until
+ * the write completes, so the buffer stays locked and no newer write of
+ * it can be issued before ours lands.
+ *
+ * Only the dios queued when we start are handled: setchecks after that
+ * cannot concern the header being written.  hmp->iohash_lock keeps the
+ * detached dios from being freed until we hold our reference.
+ */
+int
+hammer2_io_flush_pinned(hammer2_dev_t *hmp)
+{
+	hammer2_io_t *dio, *batch[HAMMER2_PINNED_BATCH];
+	struct g_consumer *cp;
+	struct bio *bio[HAMMER2_PINNED_BATCH];
+	int error, error1, budget, i, n, m;
+
+	error = 0;
+	mtx_lock(&hmp->iosc_mtx);
+	budget = 0;
+	TAILQ_FOREACH(dio, &hmp->iosc_list, scentry)
+		++budget;
+	mtx_unlock(&hmp->iosc_mtx);
+
+	while (budget > 0) {
+		hammer2_mtx_ex(&hmp->iohash_lock);
+		n = 0;
+		mtx_lock(&hmp->iosc_mtx);
+		while (n < HAMMER2_PINNED_BATCH && n < budget &&
+		    (dio = TAILQ_FIRST(&hmp->iosc_list)) != NULL) {
+			TAILQ_REMOVE(&hmp->iosc_list, dio, scentry);
+			dio->onsclist = 0;
+			batch[n++] = dio;
+		}
+		mtx_unlock(&hmp->iosc_mtx);
+		budget -= n;
+		if (n == 0)
+			budget = 0;
+
+		m = 0;
+		for (i = 0; i < n; ++i) {
+			dio = batch[i];
+			hammer2_mtx_ex(&dio->lock);
+			if ((dio->refs & HAMMER2_DIO_SETCHECK) &&
+			    (dio->refs & HAMMER2_DIO_MASK) != 0 &&
+			    (dio->refs & HAMMER2_DIO_GOOD) && dio->bp != NULL) {
+				dio->refs &= ~HAMMER2_DIO_SETCHECK;
+				++dio->refs;	/* ours, until the write lands */
+				batch[m++] = dio;
+			}
+			hammer2_mtx_unlock(&dio->lock);
+		}
+		hammer2_mtx_unlock(&hmp->iohash_lock);
+
+		for (i = 0; i < m; ++i) {
+			dio = batch[i];
+			cp = dio->devvp->v_bufobj.bo_private;
+			bio[i] = g_alloc_bio();
+			bio[i]->bio_cmd = BIO_WRITE;
+			bio[i]->bio_offset = dio->pbase - dio->dbase;
+			bio[i]->bio_length = dio->psize;
+			bio[i]->bio_data = dio->bp->b_data;
+			bio[i]->bio_done = NULL;
+			g_io_request(bio[i], cp);
+		}
+		for (i = 0; i < m; ++i) {
+			error1 = biowait(bio[i], "h2pin");
+			g_destroy_bio(bio[i]);
+			if (error1 != 0 && error == 0)
+				error = error1;
+			atomic_add_int(&hammer2_count_dio_pinned_writes, 1);
+			hammer2_io_putblk(&batch[i]);
+		}
+	}
+
+	return (error);
+}
+
 void
 hammer2_io_brelse(hammer2_io_t **diop)
 {
@@ -637,6 +778,7 @@ hammer2_io_hash_cleanup(hammer2_dev_t *hmp, int dio_limit)
 	while ((dio = cleanbase) != NULL) {
 		cleanbase = dio->next;
 		dio->next = NULL;
+		KKASSERT(dio->onsclist == 0);
 		KKASSERT(dio->bp == NULL &&
 		    (dio->refs & HAMMER2_DIO_MASK) == 0);
 		if (dio->refs & HAMMER2_DIO_DIRTY)
@@ -664,6 +806,7 @@ hammer2_io_hash_cleanup_all(hammer2_dev_t *hmp)
 		while ((dio = hash->base) != NULL) {
 			hash->base = dio->next;
 			dio->next = NULL;
+			KKASSERT(dio->onsclist == 0);
 			KKASSERT(dio->bp == NULL &&
 			    (dio->refs & HAMMER2_DIO_MASK) == 0);
 			if (dio->refs & HAMMER2_DIO_DIRTY)
