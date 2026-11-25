@@ -77,6 +77,7 @@ int hammer2_dedup_enable = 1;
 int hammer2_count_inode_allocated;
 int hammer2_count_chain_allocated;
 int hammer2_count_chain_modified;
+int hammer2_count_scan_advanced;
 int hammer2_count_dio_allocated;
 int hammer2_dio_limit = 256;
 int hammer2_bulkfree_tps = 5000;
@@ -106,6 +107,9 @@ SYSCTL_INT(_vfs_hammer2, OID_AUTO, chain_allocated, CTLFLAG_RD,
     &hammer2_count_chain_allocated, 0, "Number of chain allocated");
 SYSCTL_INT(_vfs_hammer2, OID_AUTO, chain_modified, CTLFLAG_RD,
     &hammer2_count_chain_modified, 0, "Number of chain modified");
+SYSCTL_INT(_vfs_hammer2, OID_AUTO, scan_advanced, CTLFLAG_RD,
+    &hammer2_count_scan_advanced, 0,
+    "Flush scans advanced past a chain removed under them");
 SYSCTL_INT(_vfs_hammer2, OID_AUTO, dio_allocated, CTLFLAG_RD,
     &hammer2_count_dio_allocated, 0, "Number of dio allocated");
 SYSCTL_INT(_vfs_hammer2, OID_AUTO, dio_limit, CTLFLAG_RW,

@@ -197,12 +197,18 @@ struct hammer2_reptrack {
 
 typedef struct hammer2_reptrack hammer2_reptrack_t;
 
+struct hammer2_chain_tree_scan_info;
+
 /*
  * Core topology for chain (embedded in chain).  Protected by a spinlock.
+ *
+ * scan_inprog lists the flush scans of rbtree in progress (see
+ * hammer2_flush_scan()), protected by spin held exclusively.
  */
 struct hammer2_chain_core {
 	hammer2_reptrack_t	*reptrack;
 	hammer2_chain_tree_t	rbtree;		/* sub-chains */
+	struct hammer2_chain_tree_scan_info *scan_inprog;
 	hammer2_spin_t		spin;
 	int			live_zero;	/* blockref array opt */
 	unsigned int		live_count;	/* live (not deleted) chains in tree */
@@ -916,6 +922,7 @@ extern int hammer2_dedup_enable;
 extern int hammer2_count_inode_allocated;
 extern int hammer2_count_chain_allocated;
 extern int hammer2_count_chain_modified;
+extern int hammer2_count_scan_advanced;
 extern int hammer2_count_dio_allocated;
 extern int hammer2_dio_limit;
 extern int hammer2_bulkfree_tps;
@@ -967,6 +974,7 @@ int hammer2_bulkfree_pass(hammer2_dev_t *, hammer2_chain_t *,
 /* hammer2_chain.c */
 int hammer2_chain_cmp(const hammer2_chain_t *, const hammer2_chain_t *);
 void hammer2_chain_setflush(hammer2_chain_t *);
+void hammer2_chain_rbremove(hammer2_chain_t *, hammer2_chain_t *);
 void hammer2_chain_init(hammer2_chain_t *);
 void hammer2_chain_ref(hammer2_chain_t *);
 void hammer2_chain_ref_hold(hammer2_chain_t *);

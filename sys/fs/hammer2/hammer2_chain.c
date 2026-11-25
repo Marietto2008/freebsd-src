@@ -128,6 +128,32 @@ hammer2_chain_setflush(hammer2_chain_t *chain)
 }
 
 /*
+ * Remove chain from parent's rbtree.  parent->core.spin must be held
+ * exclusively.
+ *
+ * A flush scan of parent may have already computed chain as its next
+ * element while hammer2_flush_recurse() runs with the spinlock released
+ * (see hammer2_flush_scan()).  Advance such scans past chain, as
+ * DragonFly's RB_REMOVE does for its tree head's scans in progress;
+ * otherwise the scan would resume from a chain that may be freed.
+ */
+void
+hammer2_chain_rbremove(hammer2_chain_t *parent, hammer2_chain_t *chain)
+{
+	struct hammer2_chain_tree_scan_info *scan;
+
+	sx_assert(&parent->core.spin, SA_XLOCKED);
+	for (scan = parent->core.scan_inprog; scan; scan = scan->link) {
+		if (scan->node == chain) {
+			scan->node = RB_NEXT(hammer2_chain_tree,
+			    &parent->core.rbtree, chain);
+			atomic_add_int(&hammer2_count_scan_advanced, 1);
+		}
+	}
+	RB_REMOVE(hammer2_chain_tree, &parent->core.rbtree, chain);
+}
+
+/*
  * Allocate a new disconnected chain element representing the specified
  * bref.  chain->refs is set to 1 and the passed bref is copied to
  * chain->bref.  chain->bytes is derived from the bref.
@@ -580,8 +606,7 @@ hammer2_chain_lastdrop(hammer2_chain_t *chain, int depth)
 			if ((parent->flags & HAMMER2_CHAIN_COUNTEDBREFS) &&
 			    (chain->flags & HAMMER2_CHAIN_BLKMAPPED) == 0)
 				atomic_add_int(&parent->core.live_count, -1);
-			RB_REMOVE(hammer2_chain_tree, &parent->core.rbtree,
-			    chain);
+			hammer2_chain_rbremove(parent, chain);
 			atomic_clear_int(&chain->flags, HAMMER2_CHAIN_ONRBTREE);
 			--parent->core.chain_count;
 			chain->parent = NULL;
@@ -3138,7 +3163,7 @@ _hammer2_chain_delete_helper(hammer2_chain_t *parent, hammer2_chain_t *chain,
 		atomic_set_int(&chain->flags, HAMMER2_CHAIN_DELETED);
 		atomic_add_int(&parent->core.live_count, -1);
 		++parent->core.generation;
-		RB_REMOVE(hammer2_chain_tree, &parent->core.rbtree, chain);
+		hammer2_chain_rbremove(parent, chain);
 		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_ONRBTREE);
 		--parent->core.chain_count;
 		chain->parent = NULL;
@@ -3196,7 +3221,7 @@ _hammer2_chain_delete_helper(hammer2_chain_t *parent, hammer2_chain_t *chain,
 		atomic_set_int(&chain->flags, HAMMER2_CHAIN_DELETED);
 		atomic_add_int(&parent->core.live_count, -1);
 		++parent->core.generation;
-		RB_REMOVE(hammer2_chain_tree, &parent->core.rbtree, chain);
+		hammer2_chain_rbremove(parent, chain);
 		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_ONRBTREE);
 		--parent->core.chain_count;
 		chain->parent = NULL;

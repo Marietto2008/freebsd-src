@@ -70,6 +70,7 @@ typedef struct hammer2_flush_info hammer2_flush_info_t;
 static int hammer2_flush_core(hammer2_flush_info_t *, hammer2_chain_t *, int);
 static int hammer2_flush_recurse(hammer2_chain_t *, void *);
 static int hammer2_flush_pending(hammer2_chain_t *, void *);
+static void hammer2_flush_scan(hammer2_chain_t *, hammer2_flush_info_t *);
 
 /*
  * Any per-pfs transaction initialization goes here.
@@ -507,8 +508,7 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 		 * block maintenance that occurs.
 		 */
 		hammer2_spin_ex(&chain->core.spin);
-		RB_SCAN(hammer2_chain_tree, &chain->core.rbtree, NULL,
-		    hammer2_flush_recurse, info);
+		hammer2_flush_scan(chain, info);
 		if (chain->bref.type == HAMMER2_BREF_TYPE_FREEMAP ||
 		    chain->bref.type == HAMMER2_BREF_TYPE_FREEMAP_NODE) {
 			/*
@@ -533,8 +533,7 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 			    hammer2_flush_pending, chain);
 		} else if (chain->flags & HAMMER2_CHAIN_ONFLUSH) {
 			atomic_clear_int(&chain->flags, HAMMER2_CHAIN_ONFLUSH);
-			RB_SCAN(hammer2_chain_tree, &chain->core.rbtree, NULL,
-			    hammer2_flush_recurse, info);
+			hammer2_flush_scan(chain, info);
 		}
 		hammer2_spin_unex(&chain->core.spin);
 		info->parent = parent;
@@ -980,6 +979,44 @@ done:
 	KKASSERT(chain->refs > 0);
 
 	return (retry);
+}
+
+/*
+ * Scan parent's children with hammer2_flush_recurse().  Called and returns
+ * with parent->core.spin held exclusively; info->parent is parent.
+ *
+ * hammer2_flush_recurse() releases the spinlock while it flushes a child,
+ * and meanwhile the next child can be removed from the tree and freed
+ * (hammer2_chain_lastdrop(), _hammer2_chain_delete_helper()).  RB_SCAN
+ * computes the next child before the callback and would resume from it.
+ * DragonFly's RB_SCAN registers itself on the tree head and its RB_REMOVE
+ * advances it; FreeBSD's tree head has no room for that, so register the
+ * scan on the parent's core instead: hammer2_chain_rbremove() advances it.
+ */
+static void
+hammer2_flush_scan(hammer2_chain_t *parent, hammer2_flush_info_t *info)
+{
+	struct hammer2_chain_tree_scan_info scan, **scanp;
+	hammer2_chain_t *child;
+
+	child = RB_MIN(hammer2_chain_tree, &parent->core.rbtree);
+	if (child == NULL)
+		return;
+	scan.node = RB_NEXT(hammer2_chain_tree, &parent->core.rbtree, child);
+	scan.link = parent->core.scan_inprog;
+	parent->core.scan_inprog = &scan;
+	for (;;) {
+		if (hammer2_flush_recurse(child, info) < 0)
+			break;
+		if ((child = scan.node) == NULL)
+			break;
+		scan.node = RB_NEXT(hammer2_chain_tree, &parent->core.rbtree,
+		    child);
+	}
+	for (scanp = &parent->core.scan_inprog; *scanp != &scan;
+	    scanp = &(*scanp)->link)
+		;
+	*scanp = scan.link;
 }
 
 /*
