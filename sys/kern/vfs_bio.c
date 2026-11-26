@@ -2682,6 +2682,17 @@ buf_dirty_count_severe(void)
 }
 
 /*
+ * Return the number of buffer domains.  The buffer space limits
+ * (maxbufspace, hibufspace, lobufspace) are split evenly among them.
+ */
+int
+buf_domain_count(void)
+{
+
+	return (buf_domains);
+}
+
+/*
  *	brelse:
  *
  *	Release a busy buffer and, if requested, free its resources.  The
