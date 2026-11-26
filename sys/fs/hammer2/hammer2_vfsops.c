@@ -779,6 +779,7 @@ next_hmp:
 		TAILQ_INSERT_TAIL(&hammer2_mntlist, hmp, mntentry);
 		hammer2_mtx_init(&hmp->iohash_lock, "h2dev_iohash");
 		hammer2_io_hash_init(hmp);
+		hammer2_bdq_init(hmp);
 
 		hammer2_lk_init(&hmp->vollk, "h2dev_vol");
 		hammer2_lk_init(&hmp->bulklk, "h2dev_bulk");
@@ -1336,6 +1337,7 @@ again:
 
 	TAILQ_REMOVE(&hammer2_mntlist, hmp, mntentry);
 	hammer2_mtx_destroy(&hmp->iohash_lock);
+	hammer2_bdq_destroy(hmp);
 	hammer2_io_hash_destroy(hmp);
 
 	hammer2_lk_destroy(&hmp->vollk);

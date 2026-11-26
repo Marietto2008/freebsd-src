@@ -40,11 +40,24 @@
 #include "hammer2_xxhash.h"
 
 #include <sys/bio.h>
+#include <sys/proc.h>
+#include <sys/sysctl.h>
+#include <sys/taskqueue.h>
 
 #include <contrib/zlib/zlib.h>
 
+SYSCTL_DECL(_vfs_hammer2);
+
+static long hammer2_bdq_handoffs;
+SYSCTL_LONG(_vfs_hammer2, OID_AUTO, bdq_handoffs, CTLFLAG_RD,
+    &hammer2_bdq_handoffs, 0, "Buf daemon writes run by the device thread");
+static int hammer2_bdq_maxlen;
+SYSCTL_INT(_vfs_hammer2, OID_AUTO, bdq_maxlen, CTLFLAG_RD,
+    &hammer2_bdq_maxlen, 0, "Longest queue of buf daemon writes");
+
 static int hammer2_strategy_read(struct vop_strategy_args *);
 static int hammer2_strategy_write(struct vop_strategy_args *);
+static void hammer2_strategy_write_bp(hammer2_inode_t *, struct buf *);
 static void hammer2_strategy_read_completion(hammer2_chain_t *, const char *,
     struct buf *);
 static void hammer2_dedup_record(hammer2_chain_t *, hammer2_io_t *,
@@ -305,15 +318,117 @@ static void zero_write(char *, hammer2_inode_t *, hammer2_chain_t **,
 static void hammer2_write_bp(hammer2_chain_t *, char *, int, int, hammer2_tid_t,
     int *, int);
 
+/*
+ * The buf daemon must not run the write of a logical buffer itself.  The
+ * write allocates device buffers (chains, freemap, the dedup compare, the
+ * data dio), and when the device vnode's buffer domain is full they wait
+ * for buffer space that only the buf daemon can free, by writing the dirty
+ * buffers it has not reached yet: a deadlock.  DragonFly flushes these
+ * (B_HEAVY) buffers with a separate daemon.  Hand them to a per-device
+ * thread instead.  An async bufwrite() has already made the buffer
+ * BUF_KERNPROC, and the thread completes it with bufdone() as the inline
+ * path does.  Release its runningbufspace now, or the buf daemon waits in
+ * waitrunningbufspace() for writes that wait for it.
+ *
+ * Only the buf daemon's writes are async with TDP_BUFNEED set: a thread
+ * that flushes its own vnode from bufspace_wait() writes synchronously,
+ * and may wait.  No allocation here: the queue is linked through
+ * b_fsprivate1.
+ */
 static int
 hammer2_strategy_write(struct vop_strategy_args *ap)
 {
-	hammer2_xop_strategy_t *xop;
 	hammer2_inode_t *ip = VTOI(ap->a_vp);
-	hammer2_pfs_t *pmp = ip->pmp;
+	hammer2_dev_t *hmp;
 	struct buf *bp = ap->a_bp;
 
+	KASSERT((bp->b_flags & B_CLUSTER) == 0,
+	    ("hammer2: clustered write %p", bp));
 	atomic_set_int(&ip->flags, HAMMER2_INODE_DIRTYDATA);
+
+	if ((curthread->td_pflags & TDP_BUFNEED) != 0 &&
+	    (bp->b_flags & B_ASYNC) != 0) {
+		hmp = ip->pmp->pfs_hmps[0];
+		runningbufwakeup(bp);
+		bp->b_fsprivate1 = NULL;
+		mtx_lock(&hmp->bdq_mtx);
+		if (hmp->bdq_tail != NULL)
+			hmp->bdq_tail->b_fsprivate1 = bp;
+		else
+			hmp->bdq_head = bp;
+		hmp->bdq_tail = bp;
+		if (++hmp->bdq_len > hammer2_bdq_maxlen)
+			hammer2_bdq_maxlen = hmp->bdq_len;
+		mtx_unlock(&hmp->bdq_mtx);
+		atomic_add_long(&hammer2_bdq_handoffs, 1);
+		taskqueue_enqueue(hmp->bdq_tq, &hmp->bdq_task);
+		return (0);
+	}
+	hammer2_strategy_write_bp(ip, bp);
+
+	return (0);
+}
+
+static void
+hammer2_bdq_task(void *arg, int pending __unused)
+{
+	hammer2_dev_t *hmp = arg;
+	struct buf *bp;
+
+	for (;;) {
+		mtx_lock(&hmp->bdq_mtx);
+		bp = hmp->bdq_head;
+		if (bp != NULL) {
+			hmp->bdq_head = bp->b_fsprivate1;
+			if (hmp->bdq_head == NULL)
+				hmp->bdq_tail = NULL;
+			hmp->bdq_len--;
+		}
+		mtx_unlock(&hmp->bdq_mtx);
+		if (bp == NULL)
+			break;
+		bp->b_fsprivate1 = NULL;
+		/* The write in progress keeps the vnode from being reclaimed. */
+		hammer2_strategy_write_bp(VTOI(bp->b_vp), bp);
+	}
+}
+
+void
+hammer2_bdq_init(hammer2_dev_t *hmp)
+{
+
+	mtx_init(&hmp->bdq_mtx, "h2bdq", NULL, MTX_DEF);
+	hmp->bdq_head = hmp->bdq_tail = NULL;
+	hmp->bdq_len = 0;
+	TASK_INIT(&hmp->bdq_task, 0, hammer2_bdq_task, hmp);
+	hmp->bdq_tq = taskqueue_create("h2bdq", M_WAITOK,
+	    taskqueue_thread_enqueue, &hmp->bdq_tq);
+	taskqueue_start_threads(&hmp->bdq_tq, 1, PVFS, "h2bdq");
+}
+
+/*
+ * Called once every file vnode is gone: vflush() waited for their writes,
+ * so the queue is already empty.
+ */
+void
+hammer2_bdq_destroy(hammer2_dev_t *hmp)
+{
+
+	if (hmp->bdq_tq == NULL)
+		return;
+	taskqueue_drain(hmp->bdq_tq, &hmp->bdq_task);
+	KASSERT(hmp->bdq_head == NULL, ("hammer2: buf daemon writes left"));
+	taskqueue_free(hmp->bdq_tq);
+	hmp->bdq_tq = NULL;
+	mtx_destroy(&hmp->bdq_mtx);
+}
+
+static void
+hammer2_strategy_write_bp(hammer2_inode_t *ip, struct buf *bp)
+{
+	hammer2_xop_strategy_t *xop;
+	hammer2_pfs_t *pmp = ip->pmp;
+
 	hammer2_trans_assert_strategy(pmp);
 	hammer2_trans_init(pmp, HAMMER2_TRANS_BUFCACHE);
 
@@ -323,8 +438,6 @@ hammer2_strategy_write(struct vop_strategy_args *ap)
 	xop->lbase = bp->b_offset;
 	hammer2_xop_start(&xop->head, &hammer2_strategy_write_desc);
 	hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
-
-	return (0);
 }
 
 void

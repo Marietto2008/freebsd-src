@@ -74,6 +74,7 @@
 #include <sys/tree.h>
 #include <sys/uuid.h>
 #include <sys/stat.h>
+#include <sys/_task.h>
 
 #include <machine/atomic.h>
 
@@ -831,6 +832,12 @@ struct hammer2_dev {
 	hammer2_mtx_t		iohash_lock;
 	struct mtx		iosc_mtx;	/* protects iosc_list, onsclist */
 	TAILQ_HEAD(, hammer2_io) iosc_list;	/* dios with DIO_SETCHECK */
+	struct mtx		bdq_mtx;	/* protects bdq_head, bdq_tail */
+	struct buf		*bdq_head;	/* buf daemon writes, via b_fsprivate1 */
+	struct buf		*bdq_tail;
+	int			bdq_len;
+	struct task		bdq_task;	/* runs the queued writes */
+	struct taskqueue	*bdq_tq;
 	hammer2_pfs_t		*spmp;		/* super-root pmp for transactions */
 	struct vnode		*devvp;		/* device vnode for root volume */
 	hammer2_chain_t		vchain;		/* anchor chain (topology) */
@@ -1132,6 +1139,8 @@ int hammer2_strategy(struct vop_strategy_args *);
 void hammer2_xop_strategy_read(hammer2_xop_t *, void *, int);
 void hammer2_xop_strategy_write(hammer2_xop_t *, void *, int);
 void hammer2_bioq_sync(hammer2_pfs_t *);
+void hammer2_bdq_init(hammer2_dev_t *);
+void hammer2_bdq_destroy(hammer2_dev_t *);
 void hammer2_dedup_clear(hammer2_dev_t *);
 
 /* hammer2_subr.c */
