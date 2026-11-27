@@ -464,6 +464,7 @@ struct hammer2_inode {
 	hammer2_off_t		osize;
 	struct vnode		*vp;
 	struct vn_clusterw	clusterw;	/* FreeBSD */
+	long			wpend;		/* bytes of logical buffers waiting to be written */
 	unsigned int		refs;		/* +vpref, +flushref */
 	unsigned int		flags;		/* for HAMMER2_INODE_xxx */
 	uint8_t			comp_heuristic;
@@ -1140,6 +1141,10 @@ void hammer2_xop_strategy_write(hammer2_xop_t *, void *, int);
 void hammer2_bioq_sync(hammer2_pfs_t *);
 void hammer2_bdq_init(hammer2_dev_t *);
 void hammer2_bdq_destroy(hammer2_dev_t *);
+void hammer2_wpend_mark(hammer2_inode_t *, struct buf *);
+void hammer2_wpend_discard(hammer2_inode_t *, struct vnode *, off_t, int);
+void hammer2_wpend_reclaim(hammer2_inode_t *);
+int hammer2_wpend_severe(void);
 void hammer2_dedup_clear(hammer2_dev_t *);
 
 /* hammer2_subr.c */

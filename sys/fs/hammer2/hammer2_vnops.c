@@ -83,6 +83,7 @@ hammer2_inactive(struct vop_inactive_args *ap)
 		 * Because vrecycle() calls are not guaranteed, try to
 		 * dispose of the inode as much as possible right here.
 		 */
+		hammer2_wpend_discard(ip, vp, 0, hammer2_get_logical());
 		vtruncbuf(vp, 0, hammer2_get_logical());
 
 		/* Delete the file on-media. */
@@ -117,6 +118,7 @@ hammer2_reclaim(struct vop_reclaim_args *ap)
 
 	vp->v_data = NULL;
 	ip->vp = NULL;
+	hammer2_wpend_reclaim(ip);
 
 	/*
 	 * Delete the file on-media.  This should have been handled by the
@@ -1068,6 +1070,7 @@ hammer2_write_file(hammer2_inode_t *ip, struct uio *uio, int ioflag,
 		if (error && (bp->b_flags & B_CACHE) == 0)
 			vfs_bio_clrbuf(bp);
 		vfs_bio_set_flags(bp, ioflag);
+		hammer2_wpend_mark(ip, bp);
 
 		/*
 		 * WARNING: Pageout daemon will issue UIO_NOCOPY writes
@@ -1091,7 +1094,7 @@ hammer2_write_file(hammer2_inode_t *ip, struct uio *uio, int ioflag,
 			/* bp->b_flags |= B_CLUSTEROK; */
 			bawrite(bp);
 		} else if ((ioflag & IO_ASYNC) || vm_page_count_severe() ||
-		    buf_dirty_count_severe()) {
+		    buf_dirty_count_severe() || hammer2_wpend_severe()) {
 			/* bp->b_flags |= B_CLUSTEROK; */
 			bawrite(bp);
 		} else if (vp->v_mount->mnt_flag & MNT_NOCLUSTERW) {
@@ -1225,6 +1228,7 @@ hammer2_truncate_file(hammer2_inode_t *ip, hammer2_key_t nsize)
 		struct buf *bp;
 		int boff, lblksize;
 
+		hammer2_wpend_discard(ip, ip->vp, nsize, hammer2_get_logical());
 		vtruncbuf(ip->vp, nsize, hammer2_get_logical());
 		/*
 		 * Unlike DragonFly's nvtruncbuf(), vtruncbuf() leaves the
@@ -1238,7 +1242,11 @@ hammer2_truncate_file(hammer2_inode_t *ip, hammer2_key_t nsize)
 		if (boff != 0 && bread(ip->vp, lbase / lblksize, lblksize,
 		    NOCRED, &bp) == 0) {
 			bzero((char *)bp->b_data + boff, lblksize - boff);
-			bdwrite(bp);
+			hammer2_wpend_mark(ip, bp);
+			if (hammer2_wpend_severe())
+				bawrite(bp);
+			else
+				bdwrite(bp);
 		}
 	}
 	/*
@@ -1310,8 +1318,10 @@ hammer2_extend_file(hammer2_inode_t *ip, hammer2_key_t nsize, int writing)
 			    &bp);
 			atomic_set_int(&ip->flags, HAMMER2_INODE_RESIZED);
 			hammer2_inode_chain_sync(ip);
-			if (error == 0)
+			if (error == 0) {
+				hammer2_wpend_mark(ip, bp);
 				bdwrite(bp);
+			}
 		} else {
 			atomic_set_int(&ip->flags, HAMMER2_INODE_RESIZED);
 			hammer2_inode_chain_sync(ip);

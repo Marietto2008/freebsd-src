@@ -40,7 +40,9 @@
 #include "hammer2_xxhash.h"
 
 #include <sys/bio.h>
+#include <sys/lock.h>
 #include <sys/proc.h>
+#include <sys/rwlock.h>
 #include <sys/sysctl.h>
 #include <sys/taskqueue.h>
 
@@ -319,6 +321,128 @@ static void hammer2_write_bp(hammer2_chain_t *, char *, int, int, hammer2_tid_t,
     int *, int);
 
 /*
+ * Bytes of logical buffers waiting to be written: dirty, queued for the
+ * device thread, or being written.  The kernel stops seeing a buffer as
+ * dirty once the buf daemon has handed it over, and its dirty limits count
+ * buffers sized for BKVASIZE (16KB) while ours are up to 64KB, so they
+ * cannot keep a domain from filling with logical buffers.  Above a quarter
+ * of one domain's hibufspace, hammer2_write_file() writes the buffer in the
+ * writer's context, where it may wait.  The total then stays below that
+ * quarter plus one buffer per writer, and every domain keeps space that is
+ * clean or that the buf daemon can clean without allocating: the device
+ * thread and the inline writers get the device buffers they need.
+ *
+ * A buffer is counted while B_FS_FLAG1 is set, for the size kept in
+ * b_fsprivate3 (b_bufsize can change later): set when it is dirtied, cleared
+ * by a successful write.  A failed write keeps it, since brelse() redirties
+ * the buffer.  Dirty buffers thrown away unwritten are subtracted before
+ * vtruncbuf(); whatever an inode still has at reclaim is a path this
+ * accounting missed, counted in vfs.hammer2.wpend_residual.  A wrong count
+ * only changes how often writers write inline.
+ */
+static long hammer2_wpend;
+SYSCTL_LONG(_vfs_hammer2, OID_AUTO, wpend, CTLFLAG_RD, &hammer2_wpend, 0,
+    "Bytes of logical buffers waiting to be written");
+static long hammer2_wpend_max;
+SYSCTL_LONG(_vfs_hammer2, OID_AUTO, wpend_max, CTLFLAG_RW,
+    &hammer2_wpend_max, 0, "Highest wpend");
+static long hammer2_wpend_bawrites;
+SYSCTL_LONG(_vfs_hammer2, OID_AUTO, wpend_bawrites, CTLFLAG_RD,
+    &hammer2_wpend_bawrites, 0, "Writes done inline because of wpend");
+static long hammer2_wpend_residual;
+SYSCTL_LONG(_vfs_hammer2, OID_AUTO, wpend_residual, CTLFLAG_RD,
+    &hammer2_wpend_residual, 0, "wpend bytes left on inodes at reclaim");
+
+/* The buffer is locked. */
+void
+hammer2_wpend_mark(hammer2_inode_t *ip, struct buf *bp)
+{
+	long n, cur;
+
+	if ((bp->b_flags & B_FS_FLAG1) != 0)
+		return;
+	n = bp->b_bufsize;
+	bp->b_flags |= B_FS_FLAG1;
+	bp->b_fsprivate3 = (void *)(uintptr_t)n;
+	atomic_add_long(&ip->wpend, n);
+	cur = atomic_fetchadd_long(&hammer2_wpend, n) + n;
+	if (cur > hammer2_wpend_max)
+		hammer2_wpend_max = cur;
+}
+
+/* After a successful write of the locked buffer. */
+static void
+hammer2_wpend_done(hammer2_inode_t *ip, struct buf *bp)
+{
+	long n;
+
+	if ((bp->b_flags & B_FS_FLAG1) == 0)
+		return;
+	n = (long)(uintptr_t)bp->b_fsprivate3;
+	bp->b_flags &= ~B_FS_FLAG1;
+	bp->b_fsprivate3 = NULL;
+	atomic_subtract_long(&ip->wpend, n);
+	atomic_subtract_long(&hammer2_wpend, n);
+}
+
+/*
+ * Before vtruncbuf(vp, length, blksize): it throws away the dirty buffers
+ * from block howmany(length, blksize) on without writing them.  The vnode
+ * is locked exclusively, so nothing can write them in between (the buf
+ * daemon, the syncer and the laundry all need the vnode lock).  Buffers
+ * already being written are not on bo_dirty; vtruncbuf() waits for them
+ * and their write takes them out of the count.
+ */
+void
+hammer2_wpend_discard(hammer2_inode_t *ip, struct vnode *vp, off_t length,
+    int blksize)
+{
+	struct bufobj *bo = &vp->v_bufobj;
+	struct buf *bp;
+	daddr_t startlbn;
+	long n;
+
+	ASSERT_VOP_ELOCKED(vp, "hammer2_wpend_discard");
+	startlbn = howmany(length, blksize);
+	n = 0;
+	BO_RLOCK(bo);
+	TAILQ_FOREACH(bp, &bo->bo_dirty.bv_hd, b_bobufs) {
+		if (bp->b_lblkno >= startlbn &&
+		    (bp->b_flags & B_FS_FLAG1) != 0)
+			n += (long)(uintptr_t)bp->b_fsprivate3;
+	}
+	BO_RUNLOCK(bo);
+	if (n != 0) {
+		atomic_subtract_long(&ip->wpend, n);
+		atomic_subtract_long(&hammer2_wpend, n);
+	}
+}
+
+void
+hammer2_wpend_reclaim(hammer2_inode_t *ip)
+{
+	long n;
+
+	n = atomic_readandclear_long(&ip->wpend);
+	if (n != 0) {
+		atomic_subtract_long(&hammer2_wpend, n);
+		atomic_add_long(&hammer2_wpend_residual, n);
+		hprintf("inum %016llx: %ld wpend bytes left at reclaim\n",
+		    (long long)ip->meta.inum, n);
+	}
+}
+
+int
+hammer2_wpend_severe(void)
+{
+
+	if (hammer2_wpend <= hibufspace / buf_domain_count() / 4)
+		return (0);
+	atomic_add_long(&hammer2_wpend_bawrites, 1);
+	return (1);
+}
+
+/*
  * The buf daemon must not run the write of a logical buffer itself.  The
  * write allocates device buffers (chains, freemap, the dedup compare, the
  * data dio), and when the device vnode's buffer domain is full they wait
@@ -472,6 +596,7 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch, int clindex)
 	if (error == HAMMER2_ERROR_ENOENT || error == 0) {
 		bp->b_resid = 0;
 		bp->b_error = 0;
+		hammer2_wpend_done(ip, bp);
 		bufdone(bp);
 	} else {
 		hprintf("error %08x at blkno %016llx/%016llx\n",
