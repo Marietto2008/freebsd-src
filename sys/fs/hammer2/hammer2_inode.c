@@ -38,6 +38,19 @@
 #include "hammer2.h"
 
 #include <sys/priv.h>
+#include <sys/sysctl.h>
+
+SYSCTL_DECL(_vfs_hammer2);
+
+/*
+ * Testing only: put the buffers of new file vnodes in the device vnode's
+ * buffer domain, the worst case for the space their writes need (they
+ * allocate device buffers from that domain).
+ */
+static int hammer2_debug_devvp_domain;
+SYSCTL_INT(_vfs_hammer2, OID_AUTO, debug_devvp_domain, CTLFLAG_RW,
+    &hammer2_debug_devvp_domain, 0,
+    "Put new file vnodes in the device vnode's buffer domain (testing)");
 
 static void hammer2_inode_repoint(hammer2_inode_t *, hammer2_cluster_t *);
 static void hammer2_inode_repoint_one(hammer2_inode_t *, hammer2_cluster_t *,
@@ -628,6 +641,10 @@ hammer2_igetv(hammer2_inode_t *ip, int flags, struct vnode **vpp)
 	KKASSERT(vp);
 	KKASSERT(VOP_ISLOCKED(vp) == 0);
 	KKASSERT(vp->v_op == &hammer2_vnodeops);
+	/* The new vnode has no buffers yet, so its domain can still change. */
+	if (hammer2_debug_devvp_domain && ip->pmp->pfs_hmps[0] != NULL)
+		vp->v_bufobj.bo_domain =
+		    ip->pmp->pfs_hmps[0]->devvp->v_bufobj.bo_domain;
 
 	lockmgr(vp->v_vnlock, LK_EXCLUSIVE | LK_NOWITNESS, NULL);
 	vp->v_data = ip;
