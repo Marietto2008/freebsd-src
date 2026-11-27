@@ -432,8 +432,6 @@ hammer2_pfsfree(hammer2_pfs_t *pmp)
 	hammer2_chain_t *chain;
 	int i, chains_still_present = 0;
 
-	KKASSERT(!(pmp->flags & HAMMER2_PMPF_WAITING));
-
 	/* Cleanup our reference on iroot. */
 	if (pmp->flags & HAMMER2_PMPF_SPMP)
 		TAILQ_REMOVE(&hammer2_spmplist, pmp, mntentry);

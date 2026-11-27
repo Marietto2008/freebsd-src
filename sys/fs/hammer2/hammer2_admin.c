@@ -257,13 +257,20 @@ hammer2_xop_testset_ipdep(hammer2_inode_t *ip)
 	hammer2_lk_ex(mtx);
 again:
 	if (xop_testset_ipdep(ip, ip->ipdep_idx)) {
-		pmp->flags |= HAMMER2_PMPF_WAITING;
 		hammer2_lkc_sleep(cv, mtx, "h2pmp_xop", 0);
 		goto again;
 	}
 	hammer2_lk_unlock(mtx);
 }
 
+/*
+ * Wake the waiters of this index unconditionally.  A single per-PFS
+ * "someone is waiting" flag lost wakeups: a waiter on one index set it,
+ * an unset on another index cleared it and woke only its own cv, and the
+ * first waiter then slept forever.  The flag was also updated with plain
+ * read-modify-writes under 32 different locks, racing with the atomic
+ * updates of HAMMER2_PMPF_EMERG in the same word.
+ */
 static void
 hammer2_xop_unset_ipdep(hammer2_inode_t *ip)
 {
@@ -276,10 +283,7 @@ hammer2_xop_unset_ipdep(hammer2_inode_t *ip)
 
 	hammer2_lk_ex(mtx);
 	xop_unset_ipdep(ip, ip->ipdep_idx);
-	if (pmp->flags & HAMMER2_PMPF_WAITING) {
-		pmp->flags &= ~HAMMER2_PMPF_WAITING;
-		hammer2_lkc_wakeup(cv);
-	}
+	hammer2_lkc_wakeup(cv);
 	hammer2_lk_unlock(mtx);
 }
 
