@@ -1,0 +1,10 @@
+#
+# NESTED-KASAN -- kernel for an L1 test VM of the nested VMX work, under KASAN.
+# GENERIC of this branch plus options KASAN, nothing else. buildkernel also builds
+# vmm-restore.ko (sys/modules/vmm) with KASAN, as every module of a KASAN kernel must be.
+# Run it in a VM that has nested VMX, never on a host. See tools/nested/build-sanitizer.sh.
+#
+include		GENERIC
+ident		NESTED-KASAN
+
+options 	KASAN
