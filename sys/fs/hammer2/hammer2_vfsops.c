@@ -628,7 +628,7 @@ hammer2_mount(struct mount *mp)
 	}
 	KKASSERT((hflags & HMNT2_LOCAL) == 0);
 
-	bcopy(fspec, devstr, MNAMELEN - 1);
+	strlcpy(devstr, fspec, sizeof(devstr));
 	debug_hprintf("devstr \"%s\" mntpt \"%s\"\n", devstr, mntpt);
 
 	/*
