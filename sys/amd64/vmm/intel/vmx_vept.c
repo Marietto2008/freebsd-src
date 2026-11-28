@@ -13,13 +13,16 @@
  * (pmap_extract) -> HPA, e installando una foglia shadow con permessi
  * EPT12 ∩ EPT01. Lo shadow EPTP (radice) diventa l'EPTP di VMCS02.
  *
- * ⚠⚠ NON COLLAUDATO SU HARDWARE. E' il codice a piu' alto rischio del
- * progetto: un errore qui corrompe in silenzio la memoria del guest annidato.
- * Va validato per primo con i test [ept] di kvm-unit-tests (T2.7 "Fatto
- * quando") e con un L1 reale. Limiti dichiarati: solo pagine 4K nello shadow
- * (le large page di EPT12 si rispecchiano a 4K per l'indirizzo in fault);
- * memtype WB per la RAM; il caso EPT01-miss (RAM non residente o MMIO, §6.7.4)
- * per ora si riflette all'L1 come EPT violation invece di fare vm_fault/MMIO.
+ * Stato al 28/11/2026: ha girato sull'hardware nelle campagne di ottobre e
+ * novembre (un i9-9900K; L1 FreeBSD, Linux/KVM e Hyper-V/WSL2) e con i test
+ * VMX di kvm-unit-tests adattati a bhyve. Resta il codice a piu' alto rischio
+ * del progetto: un errore qui corrompe in silenzio la memoria del guest
+ * annidato, e non ha avuto ne' revisione umana ne' fuzzing (SECURITY.md in
+ * github.com/Marietto2008/bhyve-nested-strumenti). Limiti: solo foglie 4K
+ * nello shadow (le large page di EPT12 si rispecchiano a 4K per l'indirizzo
+ * in fault). Memtype e IPAT delle foglie RAM vengono dall'EPT12, salvo con
+ * vm.pmap.ept_ipat=1 (WB+IPAT forzati); l'MMIO e' gestito (BAR in passthrough
+ * portate nell'EPT01 con vm_fault, MMIO emulato dall'L0 o dall'L1).
  */
 #include <sys/param.h>
 #include <sys/systm.h>
