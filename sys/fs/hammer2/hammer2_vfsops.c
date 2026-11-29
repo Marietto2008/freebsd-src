@@ -129,7 +129,7 @@ SYSCTL_INT(_vfs_hammer2, OID_AUTO, always_compress, CTLFLAG_RW,
 
 static const char *hammer2_opts[] = {
 	"async", "export", "force", "from", "noatime", "noexec", "noclusterr",
-	"noclusterw", "nosuid", "nosymfollow", "suiddir", "sync", "hflags",
+	"noclusterw", "nosuid", "nosymfollow", "suiddir", "sync",
 	NULL,
 };
 
@@ -576,10 +576,10 @@ hammer2_mount(struct mount *mp)
 	hammer2_xop_head_t *xop;
 	hammer2_cluster_t *cluster;
 	char devstr[MNAMELEN] = {0};
+	char canon[MNAMELEN];
 	char *fspec = NULL, *mntpt = NULL, *label = NULL;
 	int rdonly = (mp->mnt_flag & MNT_RDONLY) != 0;
-	int i, hflags, len, error, devvp_found;
-	int *hflagsp = NULL;
+	int i, len, error, devvp_found;
 
 	if (vfs_filteropt(opts, hammer2_opts))
 		return (EINVAL);
@@ -616,18 +616,14 @@ hammer2_mount(struct mount *mp)
 	if (error)
 		return (EINVAL);
 
-	error = vfs_getopt(opts, "hflags", (void **)&hflagsp, NULL);
-	if (error)
-		return (EINVAL);
-	hflags = *hflagsp;
-
-	/* HMNT2_LOCAL is not allowed, it's already broken in DragonFly. */
-	if (hflags & HMNT2_LOCAL) {
-		hprintf("HMNT2_LOCAL is not allowed\n");
-		return (EINVAL);
-	}
-	KKASSERT((hflags & HMNT2_LOCAL) == 0);
-
+	/*
+	 * Only string options (nmount(2)), as for every other filesystem: the
+	 * binary "hflags" option of the vendor code is gone.  Of its two bits,
+	 * HMNT2_LOCAL was always rejected and HMNT2_EMERG is set at run time
+	 * with the emergency-mode ioctl (hammer2 emergency-mode-enable).
+	 */
+	if (len > (int)sizeof(devstr))
+		return (ENAMETOOLONG);
 	strlcpy(devstr, fspec, sizeof(devstr));
 	debug_hprintf("devstr \"%s\" mntpt \"%s\"\n", devstr, mntpt);
 
@@ -649,10 +645,21 @@ hammer2_mount(struct mount *mp)
 		 * based on label[-1].
 		 */
 		label = "DATA";
+		if (strchr(devstr, '@') != NULL)
+			*strchr(devstr, '@') = '\0';
 	} else {
 		*label = '\0';
 		label++;
 	}
+
+	/*
+	 * Canonical name for f_mntfromname, with the PFS always explicit, so
+	 * that mount(8) (which compares it with fs_spec) and fsck(8) always see
+	 * the same name: "vol[:vol...]@PFS".
+	 */
+	if (snprintf(canon, sizeof(canon), "%s@%s", devstr, label) >=
+	    (int)sizeof(canon))
+		return (ENAMETOOLONG);
 
 	debug_hprintf("device \"%s\" label \"%s\" rdonly %d\n",
 	    devstr, label, rdonly);
@@ -772,7 +779,7 @@ next_hmp:
 		}
 
 		hmp->rdonly = rdonly;
-		hmp->hflags = hflags & HMNT2_DEVFLAGS;
+		hmp->hflags = 0;
 
 		TAILQ_INSERT_TAIL(&hammer2_mntlist, hmp, mntentry);
 		hammer2_mtx_init(&hmp->iohash_lock, "h2dev_iohash");
@@ -948,11 +955,6 @@ next_hmp:
 		/* hmp->devvp_list is already constructed. */
 		hammer2_cleanup_devvp(&devvpl);
 		spmp = hmp->spmp;
-		if (hflags & HMNT2_DEVFLAGS)
-			hprintf("WARNING: mount flags pertaining to the whole "
-			    "device may only be specified on the first mount "
-			    "of the device: %08x\n",
-			    hflags & HMNT2_DEVFLAGS);
 	}
 
 	/*
@@ -1065,7 +1067,7 @@ next_hmp:
 	/* Initial statfs to prime mnt_stat. */
 	hammer2_statfs(mp, &mp->mnt_stat);
 
-	vfs_mountedfrom(mp, fspec);
+	vfs_mountedfrom(mp, canon);
 
 	return (0);
 }
