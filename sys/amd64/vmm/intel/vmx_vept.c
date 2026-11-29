@@ -36,6 +36,7 @@
 #include <vm/vm.h>
 #include <vm/vm_extern.h>
 #include <vm/vm_param.h>
+#include <vm/vm_page.h>
 #include <vm/pmap.h>
 #include <vm/vm_map.h>
 #include <machine/clock.h>	/* tsc_freq (parere #41 §6) */
@@ -320,23 +321,40 @@ vmx_vept_ad_policy(void)
 	return (nested_ept_ad != 0 && ept_ad_bits_enabled());
 }
 
-/* Pagina di tabella shadow (puo' dormire) e suo rilascio, con il conto. */
+/*
+ * Pagina di tabella shadow (puo' dormire) e suo rilascio, con il conto.
+ *
+ * Una pagina fisica usata attraverso la mappa diretta, come le tabelle di
+ * pmap: le tabelle figlie si ritrovano dall'indirizzo fisico scritto
+ * nell'EPT (PHYS_TO_DMAP) e con quel puntatore si liberano, quindi il
+ * puntatore della pagina DEVE essere l'indirizzo della mappa diretta.
+ * Prima era malloc_aligned(): su amd64 UMA da' di solito pagine della
+ * mappa diretta e funzionava per caso; con KASAN (UMA su KVA del kernel)
+ * free() riceveva l'alias DMAP: «Unaligned free ... malloc-4096» in
+ * vept_free_level, dall'INVEPT di un L2 (29/11/2026, L1 NESTED-KASAN).
+ */
 static uint64_t *
 vept_page_alloc(void)
 {
+	vm_page_t pg;
 	u_long m;
 
 	m = atomic_fetchadd_long(&vept_shadow_pages, 1) + 1;
 	if (m > vept_shadow_pages_high)
 		vept_shadow_pages_high = m;		/* indicativo */
-	return (malloc_aligned(PAGE_SIZE, PAGE_SIZE, M_VMX_VEPT,
-	    M_WAITOK | M_ZERO));
+	pg = vm_page_alloc_noobj(VM_ALLOC_WIRED | VM_ALLOC_ZERO |
+	    VM_ALLOC_WAITOK);
+	return ((uint64_t *)PHYS_TO_DMAP(VM_PAGE_TO_PHYS(pg)));
 }
 
 static void
 vept_page_free(uint64_t *p)
 {
-	free(p, M_VMX_VEPT);
+	vm_page_t pg;
+
+	pg = PHYS_TO_VM_PAGE(DMAP_TO_PHYS((vm_offset_t)p));
+	vm_page_unwire_noq(pg);
+	vm_page_free(pg);
 	atomic_subtract_long(&vept_shadow_pages, 1);
 }
 
