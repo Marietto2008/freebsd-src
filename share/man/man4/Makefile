@@ -1081,6 +1081,10 @@ MAN+=		efidev.4
 MLINKS+=	efidev.4 efirtc.4
 .endif
 
+.if ${MK_HAMMER2} != "no"
+MAN+=		hammer2.4
+.endif
+
 .if ${MK_ISCSI} != "no"
 MAN+=		cfiscsi.4
 MAN+=		iscsi.4

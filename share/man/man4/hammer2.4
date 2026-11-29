@@ -1,0 +1,196 @@
+.\"-
+.\" SPDX-License-Identifier: BSD-2-Clause
+.\"
+.\" Copyright (c) 2026 Marietto
+.\"
+.\" Redistribution and use in source and binary forms, with or without
+.\" modification, are permitted provided that the following conditions
+.\" are met:
+.\" 1. Redistributions of source code must retain the above copyright
+.\"    notice, this list of conditions and the following disclaimer.
+.\" 2. Redistributions in binary form must reproduce the above copyright
+.\"    notice, this list of conditions and the following disclaimer in the
+.\"    documentation and/or other materials provided with the distribution.
+.\"
+.\" THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+.\" ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+.\" IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+.\" ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+.\" FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+.\" DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+.\" OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+.\" HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+.\" LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+.\" OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+.\" SUCH DAMAGE.
+.\"
+.Dd November 29, 2026
+.Dt HAMMER2 4
+.Os
+.Sh NAME
+.Nm hammer2
+.Nd HAMMER2 file system
+.Sh SYNOPSIS
+To compile this file system into the kernel,
+place the following line in the
+kernel configuration file:
+.Bd -ragged -offset indent
+.Cd "options HAMMER2"
+.Ed
+.Pp
+Alternatively, to load the driver as a
+module at boot time, place the following line in
+.Xr loader.conf 5 :
+.Bd -literal -offset indent
+hammer2_load="YES"
+.Ed
+.Sh DESCRIPTION
+The
+.Nm
+driver implements the HAMMER2 file system of
+.Dx .
+A HAMMER2 file system consists of one or more volumes and holds one or
+more pseudo file systems
+.Pq PFS ,
+each with its own label.
+Volumes and PFSes are created with
+.Xr newfs_hammer2 8
+and managed with
+.Xr hammer2 8 .
+The on-disk format is that of
+.Dx .
+.Ss Mount specification
+A PFS is named by a specification of the form
+.Bd -literal -offset indent
+vol[:vol ...][@pfs]
+.Ed
+.Pp
+where each
+.Ar vol
+is the path of a device node holding a volume of the file system,
+and
+.Ar pfs
+is the label of the PFS.
+A volume list without
+.Ql @pfs
+means the PFS labeled
+.Dq DATA ,
+the label created by default by
+.Xr newfs_hammer2 8 .
+A specification made only of
+.Ql @pfs
+names a PFS of a device that is already mounted.
+.Pp
+The kernel records the specification in its canonical form, with the
+PFS label always written out, as the
+.Va f_mntfromname
+field reported by
+.Xr statfs 2
+and shown by
+.Xr mount 8 .
+Write the same form in
+.Xr fstab 5 :
+.Xr mount 8
+recognizes an already mounted entry by comparing the
+.Xr fstab 5
+specification with that field.
+A specification longer than
+.Dv MNAMELEN
+is rejected with
+.Er ENAMETOOLONG .
+.Ss Mount options
+.Nm
+is mounted through the generic
+.Xr nmount 2
+path of
+.Xr mount 8 ,
+with string options only.
+Besides the options common to all file systems, see
+.Xr mount 8 ,
+it accepts
+.Cm async ,
+.Cm export ,
+.Cm force ,
+.Cm noatime ,
+.Cm noclusterr ,
+.Cm noclusterw ,
+.Cm noexec ,
+.Cm nosuid ,
+.Cm nosymfollow ,
+.Cm suiddir
+and
+.Cm sync .
+Any other option is rejected.
+.Ss Root file system
+To use a PFS as the root file system, set
+.Va vfs.root.mountfrom
+in
+.Xr loader.conf 5
+to
+.Ql hammer2:
+followed by its specification.
+No mount options are needed.
+Before mounting the root, the kernel waits for every volume of the
+specification to appear, with the same timeout as for other file systems,
+see
+.Va vfs.mountroot.timeout
+in
+.Xr loader.conf 5 .
+.Ss Emergency mode
+Emergency mode lets a nearly full file system remove files.
+It is not a mount option: it is enabled and disabled on a mounted file
+system with the
+.Cm emergency-mode-enable
+and
+.Cm emergency-mode-disable
+commands of
+.Xr hammer2 8 .
+.Ss Free space
+HAMMER2 is copy-on-write, and blocks that are no longer referenced are
+returned to the free space only by the bulkfree scan.
+Run it with the
+.Cm bulkfree
+or
+.Cm cleanup
+commands of
+.Xr hammer2 8 .
+.Sh EXAMPLES
+Mount the default PFS of a volume:
+.Bd -literal -offset indent
+mount -t hammer2 /dev/ada0p2 /mnt
+.Ed
+.Pp
+The same, written in canonical form in
+.Xr fstab 5 :
+.Bd -literal -offset indent
+/dev/ada0p2@DATA	/data	hammer2	rw	0	0
+.Ed
+.Pp
+Use the PFS labeled
+.Dq ROOT
+as the root file system, in
+.Xr loader.conf 5 :
+.Bd -literal -offset indent
+vfs.root.mountfrom="hammer2:/dev/ada0p2@ROOT"
+.Ed
+.Sh SEE ALSO
+.Xr nmount 2 ,
+.Xr statfs 2 ,
+.Xr fstab 5 ,
+.Xr loader.conf 5 ,
+.Xr fsck_hammer2 8 ,
+.Xr hammer2 8 ,
+.Xr mount 8 ,
+.Xr newfs_hammer2 8
+.Sh HISTORY
+The HAMMER2 file system first appeared in
+.Dx 4.1 .
+The
+.Fx
+port was written by
+.An Tomohiro Kusumi .
+.Sh AUTHORS
+HAMMER2 was written by
+.An Matthew Dillon
+for
+.Dx .
