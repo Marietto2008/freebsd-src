@@ -37,6 +37,7 @@
  */
 
 #include <unistd.h>
+#include <err.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -172,10 +173,21 @@ main(int ac, char **av)
 	}
 
 	for (i = 0; i < ac; i++) {
+		char *spec, *pfs;
+
 		if (ac != 1)
 			printf("%s\n", av[i]);
-		if (test_hammer2(av[i]) == -1)
+		/*
+		 * fsck(8) passes the fstab(5) spec, which for hammer2 is
+		 * "vol[:vol...][@pfs]" (hammer2(4)): check its volumes.
+		 */
+		if ((spec = strdup(av[i])) == NULL)
+			err(1, "strdup");
+		if ((pfs = strchr(spec, '@')) != NULL)
+			*pfs = '\0';
+		if (test_hammer2(spec) == -1)
 			exit(1);
+		free(spec);
 		if (i != ac - 1)
 			printf("----------------------------------------"
 			       "----------------------------------------\n");
