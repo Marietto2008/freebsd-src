@@ -734,6 +734,29 @@ parse_mount_dev_present(const char *dev)
 	return (true);
 }
 
+/*
+ * hammer2(4) names its root as "vol[:vol...][@pfs]": wait for every volume,
+ * not for a node with the whole spec as its name (which never appears).
+ */
+static bool
+parse_mount_devs_present(const char *fs, const char *dev)
+{
+	char *buf, *p, *vol;
+	bool present;
+
+	if (strcmp(fs, "hammer2") != 0)
+		return (parse_mount_dev_present(dev));
+	buf = strdup(dev, M_TEMP);
+	if ((p = strchr(buf, '@')) != NULL)
+		*p = '\0';
+	present = buf[0] != '\0';
+	p = buf;
+	while (present && (vol = strsep(&p, ":")) != NULL)
+		present = vol[0] != '\0' && parse_mount_dev_present(vol);
+	free(buf, M_TEMP);
+	return (present);
+}
+
 #define	ERRMSGL	255
 static int
 parse_mount(char **conf)
@@ -1036,7 +1059,7 @@ vfs_mountroot_wait_if_neccessary(const char *fs, const char *dev)
 	 * eg for geom_part(4) to finish tasting.
 	 */
 	g_waitidle(curthread);
-	if (parse_mount_dev_present(dev))
+	if (parse_mount_devs_present(fs, dev))
 		return (0);
 
 	/*
@@ -1044,7 +1067,7 @@ vfs_mountroot_wait_if_neccessary(const char *fs, const char *dev)
 	 * to behave exactly as it used to work before.
 	 */
 	vfs_mountroot_wait();
-	if (parse_mount_dev_present(dev))
+	if (parse_mount_devs_present(fs, dev))
 		return (0);
 	printf("mountroot: waiting for device %s...\n", dev);
 	delay = hz / 10;
@@ -1052,7 +1075,7 @@ vfs_mountroot_wait_if_neccessary(const char *fs, const char *dev)
 	do {
 		pause("rmdev", delay);
 		timeout -= delay;
-	} while (timeout > 0 && !parse_mount_dev_present(dev));
+	} while (timeout > 0 && !parse_mount_devs_present(fs, dev));
 
 	if (timeout <= 0)
 		return (ENODEV);
