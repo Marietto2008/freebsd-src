@@ -38,7 +38,7 @@
 
 /*
  * XXX HAMMER2 userspace consists of sbin/{hammer2,newfs_hammer2,
- * mount_hammer2,fsck_hammer2}.  These are mostly portable, so avoid
+ * fsck_hammer2}.  These are mostly portable, so avoid
  * non functional changes in the name of cleanup.
  */
 

@@ -39,17 +39,10 @@
 #define _FS_HAMMER2_MOUNT_H_
 
 /*
- * This structure is passed from userland to the kernel during the mount
- * system call.
- *
- * The fspec is formatted as '/dev/ad0s1a@LABEL', where the label is
- * the mount point under the super-root.
+ * Mount flags kept per device (hammer2_dev_t.hflags).  They are not mount
+ * options: the volume is mounted with string options only (hammer2(4)), and
+ * HMNT2_EMERG is set at run time by the emergency-mode ioctl.
  */
-struct hammer2_mount_info {
-	char		*fspec;
-	int		hflags;		/* extended hammer2 mount flags */
-};
-
 #define HMNT2_LOCAL		0x00000002
 #define HMNT2_EMERG		0x00000004
 
