@@ -103,17 +103,28 @@ cleanup_pfs_names(void)
 static void
 usage(void)
 {
-	fprintf(stderr, "fsck_hammer2 [-f] [-v] [-q] [-e] [-b] [-p] [-P] "
-	    "[-l pfs_names] [-c cache_count] special\n");
+	fprintf(stderr, "fsck_hammer2 [-f] [-v] [-q] [-e] [-b] [-s] [-P] "
+	    "[-l pfs_names] [-c cache_count] special ...\n"
+	    "fsck_hammer2 -p | -C | -B | -F [-fny] special ...\n");
 	exit(1);
 }
 
 int
 main(int ac, char **av)
 {
-	int i, ch;
+	/*
+	 * fsck(8)'s checker contract: -F says whether a foreground check is
+	 * needed, -p (or -C) is the boot-time check, -B the check of a mounted
+	 * file system, and -y/-n answer questions that this checker, which never
+	 * repairs, does not ask.  -F always exits 0: crash recovery runs in the
+	 * kernel when the file system is mounted read-write.  -p and -B check
+	 * only the volume headers (check_volume_headers()); the full scan of the
+	 * blockref trees is the default without them.
+	 */
+	enum { FULL, PREEN, BACKGROUND, FGQUERY } mode = FULL;
+	int i, ch, ncopies, valid, rv = 0;
 
-	while ((ch = getopt(ac, av, "dfvqebpPl:c:")) != -1) {
+	while ((ch = getopt(ac, av, "dfvqebsPl:c:pCBFyn")) != -1) {
 		switch(ch) {
 		case 'd':
 			DebugOpt++;
@@ -139,8 +150,23 @@ main(int ac, char **av)
 		case 'b':
 			ScanBest = 1;
 			break;
-		case 'p':
+		case 's':
 			ScanPFS = 1;
+			break;
+		case 'p':
+		case 'C':
+			if (mode != FGQUERY)
+				mode = PREEN;
+			break;
+		case 'B':
+			if (mode != FGQUERY)
+				mode = BACKGROUND;
+			break;
+		case 'F':
+			mode = FGQUERY;
+			break;
+		case 'y':
+		case 'n':
 			break;
 		case 'P':
 			PrintPFS = 1;
@@ -172,6 +198,9 @@ main(int ac, char **av)
 		/* not reached */
 	}
 
+	if (mode == FGQUERY)
+		return (0);
+
 	for (i = 0; i < ac; i++) {
 		char *spec, *pfs;
 
@@ -185,6 +214,27 @@ main(int ac, char **av)
 			err(1, "strdup");
 		if ((pfs = strchr(spec, '@')) != NULL)
 			*pfs = '\0';
+		if (mode == PREEN || mode == BACKGROUND) {
+			/* fsck(8) exit codes: 8 = check failed, run it by hand */
+			valid = check_volume_headers(spec, &ncopies);
+			if (valid < 0) {
+				printf("%s: CANNOT READ THE VOLUME HEADERS\n",
+				    av[i]);
+				rv = 8;
+			} else if (valid == 0) {
+				printf("%s: NO VALID VOLUME HEADER (of %d)\n",
+				    av[i], ncopies);
+				rv = 8;
+			} else {
+				printf("%s: %d of %d volume headers valid\n",
+				    av[i], valid, ncopies);
+				/* fsck -f: also the full scan */
+				if (ForceOpt && test_hammer2(spec) == -1)
+					rv = 8;
+			}
+			free(spec);
+			continue;
+		}
 		if (test_hammer2(spec) == -1)
 			exit(1);
 		free(spec);
@@ -195,5 +245,5 @@ main(int ac, char **av)
 
 	cleanup_pfs_names();
 
-	return 0;
+	return (rv);
 }

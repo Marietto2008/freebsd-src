@@ -52,5 +52,6 @@ extern char **PFSNames;
 extern long BlockrefCacheCount;
 
 int test_hammer2(const char *);
+int check_volume_headers(const char *, int *);
 
 #endif /* !FSCK_HAMMER2_H_ */

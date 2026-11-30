@@ -1266,6 +1266,57 @@ print_media(FILE *fp, int tab, const hammer2_blockref_t *bref,
 		free(str);
 }
 
+/*
+ * Bounded check of the volume headers, for fsck(8)'s preen (-p) and
+ * background (-B) modes: read every copy of the volume header and verify its
+ * magic and CRCs, without scanning the blockref trees (that is the full check,
+ * run without -p).  The file system can be mounted when at least one copy is
+ * valid: the kernel mounts the valid copy with the highest mirror_tid, and a
+ * copy torn by a crash while it was being written is expected, since the
+ * headers are written in turn to each zone.
+ *
+ * Returns the number of valid copies and sets *ncopies to the number read,
+ * or returns -1 on an I/O error.
+ */
+int
+check_volume_headers(const char *devpath, int *ncopies)
+{
+	int i, valid = 0;
+
+	*ncopies = 0;
+	hammer2_init_volumes(devpath, 1);
+	for (i = 0; i < HAMMER2_NUM_VOLHDRS; ++i) {
+		hammer2_volume_data_t voldata;
+		hammer2_blockref_t broot;
+		ssize_t ret;
+
+		if (i * HAMMER2_ZONE_BYTES64 >=
+		    hammer2_get_root_volume_size())
+			break;
+		init_root_blockref(i, HAMMER2_BREF_TYPE_EMPTY, &broot);
+		ret = read(hammer2_get_root_volume_fd(), &voldata,
+		    HAMMER2_VOLUME_BYTES);
+		if (ret != HAMMER2_VOLUME_BYTES) {
+			if (ret == -1)
+				perror("read");
+			else
+				tfprintf(stderr, 0,
+				    "zone.%d: short read of the volume header\n",
+				    i);
+			hammer2_cleanup_volumes();
+			return -1;
+		}
+		(*ncopies)++;
+		if (verify_volume_header(&voldata) == 0)
+			valid++;
+		else
+			tfprintf(stderr, 0, "zone.%d: invalid volume header\n",
+			    i);
+	}
+	hammer2_cleanup_volumes();
+	return valid;
+}
+
 int
 test_hammer2(const char *devpath)
 {

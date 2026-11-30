@@ -45,11 +45,15 @@
 .Op Fl q
 .Op Fl e
 .Op Fl b
-.Op Fl p
+.Op Fl s
 .Op Fl P
 .Op Fl l Ar pfs_names
 .Op Fl c Ar cache_count
-.Ar special
+.Ar special ...
+.Nm
+.Fl p | C | B | F
+.Op Fl fny
+.Ar special ...
 .Sh DESCRIPTION
 The
 .Nm
@@ -81,17 +85,58 @@ Quiet option.
 Count empty blockrefs.
 .It Fl b
 Scan only best zone.
-.It Fl p
+.It Fl s
 Scan each PFS separately.
 .It Fl P
 Print PFS information.
 .It Fl l
 Specify PFS names when
-.Fl p
+.Fl s
 is used.
 .It Fl c
 Specify blockref cache count.
 .El
+.Ss Checker interface for fsck(8)
+These options implement the interface that
+.Xr fsck 8
+expects from a file system checker.
+The file system is never modified.
+.Bl -tag -width indent
+.It Fl F
+Exit 0: no check is needed before the file system is mounted, because crash
+recovery runs in the kernel when it is mounted read-write.
+A
+.Xr fstab 5
+entry with a non-zero pass number is therefore deferred to the background
+check when
+.Va background_fsck
+is enabled in
+.Xr rc.conf 5 .
+.It Fl p , Fl C
+Check only the copies of the volume header: their magic and CRCs.
+The check succeeds when at least one copy is valid, which is what the kernel
+needs to mount the file system; a copy torn by a crash while it was being
+written is reported but is not an error.
+With
+.Fl f ,
+the full scan is run as well.
+.It Fl B
+The same check, run on a mounted file system by the background check.
+.It Fl n , Fl y
+Ignored: this checker does not ask questions.
+.El
+.Sh EXIT STATUS
+Without
+.Fl p ,
+.Fl C ,
+.Fl B
+or
+.Fl F ,
+the exit status is 0 if the scan found no error and 1 otherwise.
+With them, it is 0 on success and 8 when the check failed and must be run by
+hand, as
+.Xr fsck 8
+expects.
 .Sh SEE ALSO
 .Xr hammer2 4 ,
 .Xr fsck 8 ,
