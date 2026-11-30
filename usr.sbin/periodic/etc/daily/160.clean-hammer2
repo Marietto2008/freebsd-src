@@ -1,0 +1,40 @@
+#!/bin/sh
+#
+# Return unreferenced blocks of the mounted HAMMER2 file systems to their free
+# space.  HAMMER2 is copy-on-write and frees space only when bulkfree scans the
+# file system: without this, a HAMMER2 root fills up silently.  "hammer2
+# cleanup" runs bulkfree once on every mounted HAMMER2 device.  A block is
+# freed by the second scan that finds it unreferenced, so space deleted today
+# returns over two runs.
+#
+
+# If there is a global system configuration file, suck it in.
+#
+if [ -r /etc/defaults/periodic.conf ]
+then
+    . /etc/defaults/periodic.conf
+    source_periodic_confs
+fi
+
+case "$daily_clean_hammer2_enable" in
+    [Yy][Ee][Ss])
+	if [ -z "$(mount -p -t hammer2)" ]
+	then
+	    rc=0
+	else
+	    echo ""
+	    echo "Freeing unreferenced blocks on HAMMER2 file systems:"
+	    df -h -t hammer2
+	    if /sbin/hammer2 cleanup
+	    then
+		df -h -t hammer2
+		rc=0
+	    else
+		rc=3
+	    fi
+	fi;;
+
+    *)  rc=0;;
+esac
+
+exit $rc

@@ -44,6 +44,10 @@ ACCTPACKAGE=	acct
 CONFS+=	300.calendar
 .endif
 
+.if ${MK_HAMMER2} != "no"
+CONFS+=	160.clean-hammer2
+.endif
+
 .if ${MK_MAIL} != "no"
 CONFS+=	130.clean-msgs
 .endif
