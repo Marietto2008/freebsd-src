@@ -1320,6 +1320,7 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 		    chain->bref.type == HAMMER2_BREF_TYPE_DIRENT) &&
 		    (chain->flags & HAMMER2_CHAIN_INITIAL) == 0 &&
 		    (chain->flags & HAMMER2_CHAIN_DEDUPABLE) == 0 &&
+		    dedup_off == 0 &&
 		    HAMMER2_DEC_CHECK(chain->bref.methods) ==
 		    HAMMER2_CHECK_NONE && chain->pmp &&
 		    chain->bref.modify_tid >
@@ -1345,12 +1346,19 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 			/* Sector overwrite not allowed, must copy-on-write. */
 			newmod = 1;
 		}
-	} else if (chain->flags & HAMMER2_CHAIN_DEDUPABLE) {
+	} else if ((chain->flags & HAMMER2_CHAIN_DEDUPABLE) || dedup_off) {
 		/*
 		 * If the modified chain was registered for dedup we need
 		 * a new allocation.  This only happens for delayed-flush
 		 * chains (i.e. which run through the front-end buffer
 		 * cache).
+		 *
+		 * A dedup request needs one too: the caller found the new
+		 * data in the block at dedup_off and does not write it, so
+		 * keeping the current block would keep the old data.  With
+		 * a check code that only shows as a check error; with check
+		 * DISABLED (never registered for dedup, so never DEDUPABLE)
+		 * the old data was returned silently.
 		 */
 		newmod = 1;
 		setmodified = 0;
