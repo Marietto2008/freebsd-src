@@ -414,7 +414,8 @@ int LZ4_decompress_generic(
 
     size_t dec32table[] = {0, 3, 2, 3, 0, 0, 0, 0};
 #if LZ4_ARCH64
-    size_t dec64table[] = {0, 0, 0, (size_t)-1, 0, 1, 2, 3};
+    /* signed: "ref -= -1" must not wrap a pointer around (UB) */
+    intptr_t dec64table[] = {0, 0, 0, -1, 0, 1, 2, 3};
 #endif
 
 
@@ -495,9 +496,9 @@ int LZ4_decompress_generic(
         if unlikely((op-ref)<STEPSIZE)
         {
 #if LZ4_ARCH64
-            size_t dec64 = dec64table[op-ref];
+            intptr_t dec64 = dec64table[op-ref];
 #else
-            const size_t dec64 = 0;
+            const intptr_t dec64 = 0;
 #endif
             op[0] = ref[0];
             op[1] = ref[1];
