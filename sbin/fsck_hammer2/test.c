@@ -45,6 +45,7 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdarg.h>
@@ -1268,53 +1269,83 @@ print_media(FILE *fp, int tab, const hammer2_blockref_t *bref,
 
 /*
  * Bounded check of the volume headers, for fsck(8)'s preen (-p) and
- * background (-B) modes: read every copy of the volume header and verify its
- * magic and CRCs, without scanning the blockref trees (that is the full check,
- * run without -p).  The file system can be mounted when at least one copy is
- * valid: the kernel mounts the valid copy with the highest mirror_tid, and a
- * copy torn by a crash while it was being written is expected, since the
- * headers are written in turn to each zone.
+ * background (-B) modes: read every copy of the volume header of every
+ * volume of devpath ("vol[:vol...]") and verify its magic and CRCs, without
+ * scanning the blockref trees (that is the full check, run without -p).
+ * A volume can be mounted when at least one of its copies is valid: the
+ * kernel mounts the valid copy with the highest mirror_tid, and a copy torn
+ * by a crash while it was being written is expected, since the headers are
+ * written in turn to each zone.
  *
- * Returns the number of valid copies and sets *ncopies to the number read,
- * or returns -1 on an I/O error.
+ * The volumes are read here rather than through hammer2_init_volumes(),
+ * which exits with status 1 when it finds no valid header: fsck(8) expects
+ * 8 for that.
+ *
+ * Returns the number of valid copies, 0 if some volume has none, or -1 on an
+ * I/O error, and sets *ncopies to the number of copies read.
  */
 int
 check_volume_headers(const char *devpath, int *ncopies)
 {
-	int i, valid = 0;
+	char *list, *p, *vol;
+	int fd, i, valid, volvalid, ret = 0;
 
 	*ncopies = 0;
-	hammer2_init_volumes(devpath, 1);
-	for (i = 0; i < HAMMER2_NUM_VOLHDRS; ++i) {
-		hammer2_volume_data_t voldata;
-		hammer2_blockref_t broot;
-		ssize_t ret;
+	valid = 0;
+	if ((list = strdup(devpath)) == NULL)
+		return -1;
+	for (p = list; (vol = strsep(&p, ":")) != NULL;) {
+		struct stat st;
+		off_t size;
 
-		if (i * HAMMER2_ZONE_BYTES64 >=
-		    hammer2_get_root_volume_size())
+		if ((fd = open(vol, O_RDONLY)) == -1) {
+			tfprintf(stderr, 0, "%s: %s\n", vol, strerror(errno));
+			ret = -1;
 			break;
-		init_root_blockref(i, HAMMER2_BREF_TYPE_EMPTY, &broot);
-		ret = read(hammer2_get_root_volume_fd(), &voldata,
-		    HAMMER2_VOLUME_BYTES);
-		if (ret != HAMMER2_VOLUME_BYTES) {
-			if (ret == -1)
-				perror("read");
+		}
+		if (fstat(fd, &st) == -1 ||
+		    (S_ISCHR(st.st_mode) ? ioctl(fd, DIOCGMEDIASIZE, &size) :
+		    ((size = st.st_size), 0)) == -1) {
+			tfprintf(stderr, 0, "%s: cannot get the size\n", vol);
+			close(fd);
+			ret = -1;
+			break;
+		}
+		volvalid = 0;
+		for (i = 0; i < HAMMER2_NUM_VOLHDRS; ++i) {
+			hammer2_volume_data_t voldata;
+			off_t off = (off_t)i * HAMMER2_ZONE_BYTES64;
+			ssize_t r;
+
+			if (off + HAMMER2_VOLUME_BYTES > size)
+				break;
+			r = pread(fd, &voldata, HAMMER2_VOLUME_BYTES, off);
+			if (r != HAMMER2_VOLUME_BYTES) {
+				tfprintf(stderr, 0, "%s zone.%d: %s\n", vol, i,
+				    r == -1 ? strerror(errno) : "short read");
+				ret = -1;
+				break;
+			}
+			(*ncopies)++;
+			if (verify_volume_header(&voldata) == 0)
+				volvalid++;
 			else
 				tfprintf(stderr, 0,
-				    "zone.%d: short read of the volume header\n",
-				    i);
-			hammer2_cleanup_volumes();
-			return -1;
+				    "%s zone.%d: invalid volume header\n", vol, i);
 		}
-		(*ncopies)++;
-		if (verify_volume_header(&voldata) == 0)
-			valid++;
-		else
-			tfprintf(stderr, 0, "zone.%d: invalid volume header\n",
-			    i);
+		close(fd);
+		if (ret == -1)
+			break;
+		if (volvalid == 0) {
+			tfprintf(stderr, 0, "%s: no valid volume header\n", vol);
+			ret = 1;	/* some volume has none */
+		}
+		valid += volvalid;
 	}
-	hammer2_cleanup_volumes();
-	return valid;
+	free(list);
+	if (ret == -1)
+		return -1;
+	return ret ? 0 : valid;
 }
 
 int
