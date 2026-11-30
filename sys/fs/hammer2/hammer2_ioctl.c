@@ -736,10 +736,18 @@ hammer2_ioctl_bulkfree_scan(hammer2_inode_t *ip, void *data)
 	 * still on the media, which corrupts that volume root.  So keep
 	 * syncing until HAMMER2_NUM_VOLHDRS headers have been written since
 	 * the previous snapshot.  A sync writes a header only if something
-	 * changed: after HAMMER2_NUM_VOLHDRS syncs give up and let this pass
-	 * defer its frees instead.
+	 * changed, so mark the volume header modified before each sync: on
+	 * an idle volume the syncs would write nothing and every pass would
+	 * defer.  If the syncs still fail to write the headers, let this
+	 * pass defer its frees instead.
 	 */
 	for (n = 0; n < HAMMER2_NUM_VOLHDRS; ++n) {
+		if (hmp->volhdr_count < hmp->bulkfree_hdrsnap +
+		    HAMMER2_NUM_VOLHDRS) {
+			hammer2_voldata_lock(hmp);
+			hammer2_voldata_modify(hmp);
+			hammer2_voldata_unlock(hmp);
+		}
 		hammer2_lk_ex(&hammer2_mntlk);
 		TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
 			for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
