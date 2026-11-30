@@ -46,6 +46,7 @@ SRCS+=	metadata.c
 # LOADER_EXT2FS_SUPPORT	Add support for ext2 Linux filesystems
 # LOADER_GPT_SUPPORT	Add support for GPT partitions
 # LOADER_GZIP_SUPPORT	Add support for gzip compressed files
+# LOADER_HAMMER2_SUPPORT Add support for HAMMER2 filesystems (needs MK_HAMMER2)
 # LOADER_INSTALL_SUPPORT Add support for booting off of installl ISOs
 # LOADER_MBR_SUPPORT	Add support for MBR partitions
 # LOADER_MD_SUPPORT	Add support for Memory disks
@@ -124,6 +125,13 @@ CFLAGS+=	-DLOADER_MSDOS_SUPPORT
 .endif
 .if ${LOADER_UFS_SUPPORT:Uyes} == "yes"
 CFLAGS+=	-DLOADER_UFS_SUPPORT
+.endif
+.if ${LOADER_HAMMER2_SUPPORT:Uno} == "yes"
+.if ${MK_HAMMER2} == "no"
+.error LOADER_HAMMER2_SUPPORT needs MK_HAMMER2 (the reader is built in libsa)
+.endif
+CFLAGS+=	-DLOADER_HAMMER2_SUPPORT
+CFLAGS+=	-I${SASRC}/hammer2
 .endif
 
 # Compression

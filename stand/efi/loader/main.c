@@ -69,6 +69,12 @@
 
 #include "efizfs.h"
 #include "framebuffer.h"
+#ifdef LOADER_HAMMER2_SUPPORT
+#include "libhammer2.h"
+
+static void efi_hammer2_probe(void);
+static bool hammer2_unbootable;	/* a volume without a bootable PFS was seen */
+#endif
 
 #include "platform/acfreebsd.h"
 #include "acconfig.h"
@@ -91,6 +97,9 @@ struct arch_switch archsw = {	/* MI/MD interface boundary */
 #endif
 	.arch_readin = efi_readin,
 	.arch_zfs_probe = efi_zfs_probe,
+#ifdef LOADER_HAMMER2_SUPPORT
+	.arch_hammer2_probe = efi_hammer2_probe,
+#endif
 };
 
 // XXX These are from ???? Maybe ACPI which needs to define them?
@@ -325,6 +334,62 @@ probe_zfs_currdev(uint64_t guid)
 }
 #endif
 
+#ifdef LOADER_HAMMER2_SUPPORT
+/* Register the HAMMER2 volumes on the partitions of the disks. */
+static void
+efi_hammer2_probe(void)
+{
+	pdinfo_list_t *hdi;
+	pdinfo_t *hd, *pd;
+	char devname[SPECNAMELEN + 1];
+
+	hdi = efiblk_get_pdinfo_list(&efipart_hddev);
+	STAILQ_FOREACH(hd, hdi, pd_link) {
+		STAILQ_FOREACH(pd, &hd->pd_part, pd_link) {
+			snprintf(devname, sizeof(devname), "%s%dp%d:",
+			    efipart_hddev.dv_name, hd->pd_unit, pd->pd_unit);
+			(void)hammer2_probe_dev(devname);
+		}
+	}
+}
+
+/*
+ * The partition pp holds a HAMMER2 volume: boot its hammer2_be PFS, else
+ * ROOT (D9).  If neither exists, or the PFS has no /boot, say so and let
+ * the search go on: a HAMMER2 data volume must not stop another root from
+ * booting.  If nothing else boots either, main() stays at the loader prompt
+ * instead of going back to the firmware: the loader does not guess a PFS.
+ */
+static bool
+probe_hammer2_currdev(pdinfo_t *pp, bool *ish2)
+{
+	char disk[SPECNAMELEN + 1], pfs[HAMMER2_PFSNAMELEN + 1];
+	char spec[sizeof("hammer2:") + SPECNAMELEN + HAMMER2_PFSNAMELEN + 2];
+
+	*ish2 = false;
+	if (pp->pd_parent == NULL)
+		return (false);
+	snprintf(disk, sizeof(disk), "%s%dp%d:", efipart_hddev.dv_name,
+	    pp->pd_parent->pd_unit, pp->pd_unit);
+	if (hammer2_probe_dev(disk) != 0)
+		return (false);
+	disk[strlen(disk) - 1] = '\0';	/* the volume's name has no ':' */
+	*ish2 = true;
+	if (hammer2_boot_pfs(disk, pfs, sizeof(pfs)) != 0) {
+		hammer2_unbootable = true;
+		return (false);
+	}
+	snprintf(spec, sizeof(spec), "hammer2:%s@%s:", disk, pfs);
+	set_currdev(spec);
+	printf("Setting currdev to %s\n", spec);
+	if (sanity_check_currdev())
+		return (true);
+	printf("hammer2: %s has no loader files (/boot)\n", spec);
+	hammer2_unbootable = true;
+	return (false);
+}
+#endif
+
 static bool
 probe_md_currdev(void)
 {
@@ -397,6 +462,14 @@ try_as_currdev(pdinfo_t *pp, bool verbose)
 	 */
 	if (efizfs_get_guid_by_handle(pp->pd_handle, &guid))
 		return (probe_zfs_currdev(guid));
+#endif
+#ifdef LOADER_HAMMER2_SUPPORT
+	/* A HAMMER2 volume is a device and a file system, like a zpool. */
+	bool ish2;
+	bool rv = probe_hammer2_currdev(pp, &ish2);
+
+	if (ish2)
+		return (rv);
 #endif
 	/*
 	 * All other filesystems just need the pdinfo
@@ -1625,10 +1698,19 @@ main(int argc, CHAR16 *argv[])
 	 * the boot protocol and also allow an escape hatch for users wishing
 	 * to try something different.
 	 */
-	if (find_currdev(uefi_boot_mgr, boot_info, bisz) != 0)
+	if (find_currdev(uefi_boot_mgr, boot_info, bisz) != 0) {
+#ifdef LOADER_HAMMER2_SUPPORT
+		if (hammer2_unbootable) {
+			/* D9: no guess, stay at the prompt */
+			printf("hammer2: no bootable PFS; set currdev="
+			    "hammer2:<disk>@<PFS>: and boot\n");
+			setenv("autoboot_delay", "NO", 1);
+		} else
+#endif
 		if (uefi_boot_mgr &&
 		    !interactive_interrupt("Failed to find bootable partition"))
 			return (EFI_NOT_FOUND);
+	}
 
 	autoload_font(false);	/* Set up the font list for console. */
 	efi_init_environment();

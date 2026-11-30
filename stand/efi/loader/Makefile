@@ -41,6 +41,10 @@ SRCS+= acpi_detect.c
 CFLAGS+=	-I${EFISRC}/acpica/include
 
 CFLAGS+=	-I${.CURDIR}/../loader
+# 64-bit only: libsa32 has no HAMMER2 reader (see libsa/Makefile)
+.if ${MK_HAMMER2} != "no" && ${DO32:U0} == 0
+LOADER_HAMMER2_SUPPORT?=	yes
+.endif
 .if ${MK_LOADER_ZFS} != "no"
 CFLAGS+=	-I${SAZFSSRC}
 CFLAGS+=        -I${SYSDIR}/contrib/openzfs/include

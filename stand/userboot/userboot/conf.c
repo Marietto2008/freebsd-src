@@ -38,6 +38,9 @@
 #if defined(USERBOOT_ZFS_SUPPORT)
 #include "libzfs.h"
 #endif
+#if defined(LOADER_HAMMER2_SUPPORT)
+#include "libhammer2.h"
+#endif
 
 extern struct devsw vdisk_dev;
 
@@ -58,6 +61,9 @@ struct devsw *devsw[] = {
 #if defined(USERBOOT_ZFS_SUPPORT)
 	&zfs_dev,
 #endif
+#if defined(LOADER_HAMMER2_SUPPORT)
+	&hammer2_dev,
+#endif
 	NULL
 };
 
@@ -68,6 +74,9 @@ struct fs_ops *file_system[] = {
 #if defined(USERBOOT_ZFS_SUPPORT)
 	&zfs_fsops,
 	&zstdfs_fsops,
+#endif
+#if defined(LOADER_HAMMER2_SUPPORT)
+	&hammer2_fsops,
 #endif
 	&gzipfs_fsops,
 	&bzipfs_fsops,

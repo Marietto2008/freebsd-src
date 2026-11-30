@@ -29,6 +29,9 @@
 #include <efi.h>
 #include <efilib.h>
 #include <efizfs.h>
+#ifdef LOADER_HAMMER2_SUPPORT
+#include "libhammer2.h"
+#endif
 
 extern struct devsw vdisk_dev;
 
@@ -44,6 +47,9 @@ struct devsw *devsw[] = {
 #ifdef EFI_ZFS_BOOT
 	&zfs_dev,
 #endif
+#ifdef LOADER_HAMMER2_SUPPORT
+	&hammer2_dev,
+#endif
 #if defined(LOADER_MD_SUPPORT)
 	&md_dev,
 #endif
@@ -54,6 +60,9 @@ struct fs_ops *file_system[] = {
 #ifdef EFI_ZFS_BOOT
 	&zfs_fsops,
 	&zstdfs_fsops,
+#endif
+#ifdef LOADER_HAMMER2_SUPPORT
+	&hammer2_fsops,
 #endif
 	&dosfs_fsops,
 	&ufs_fsops,

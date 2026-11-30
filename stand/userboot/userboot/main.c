@@ -42,6 +42,13 @@ static void userboot_zfs_probe(void);
 static int userboot_zfs_found;
 #endif
 
+#if defined(LOADER_HAMMER2_SUPPORT)
+#include "libhammer2.h"
+
+static void userboot_hammer2_probe(void);
+static char userboot_hammer2_disk[DEV_DEVLEN];	/* first volume found */
+#endif
+
 /* Minimum version required */
 #define	USERBOOT_VERSION	USERBOOT_VERSION_3
 
@@ -63,6 +70,9 @@ struct arch_switch archsw = {	/* MI/MD interface boundary */
 	.arch_readin = userboot_readin,
 #if defined(USERBOOT_ZFS_SUPPORT)
 	.arch_zfs_probe = userboot_zfs_probe,
+#endif
+#if defined(LOADER_HAMMER2_SUPPORT)
+	.arch_hammer2_probe = userboot_hammer2_probe,
 #endif
 };
 
@@ -243,6 +253,28 @@ extract_currdev(void)
 #endif
 
 	diskunit = userboot_disk_firstunit();
+#if defined(LOADER_HAMMER2_SUPPORT)
+	/*
+	 * A HAMMER2 volume: boot its hammer2_be PFS, else ROOT (D9).  With
+	 * neither, the PFSes are listed and the loader stays at the prompt.
+	 */
+	if (userboot_hammer2_disk[0] != '\0') {
+		char pfs[HAMMER2_PFSNAMELEN + 1];
+		char spec[sizeof("hammer2:") + DEV_DEVLEN + HAMMER2_PFSNAMELEN +
+		    2];
+
+		if (hammer2_boot_pfs(userboot_hammer2_disk, pfs,
+		    sizeof(pfs)) == 0) {
+			snprintf(spec, sizeof(spec), "hammer2:%s@%s:",
+			    userboot_hammer2_disk, pfs);
+			set_currdev(spec);
+			return;
+		}
+		printf("hammer2: set currdev=hammer2:%s@<PFS>: and boot\n",
+		    userboot_hammer2_disk);
+		setenv("autoboot_delay", "NO", 1);
+	}
+#endif
 #if defined(USERBOOT_ZFS_SUPPORT)
 	if (userboot_zfs_found) {
 	
@@ -289,6 +321,34 @@ extract_currdev(void)
 	}
 #endif
 }
+
+#if defined(LOADER_HAMMER2_SUPPORT)
+static void
+userboot_hammer2_probe(void)
+{
+	char devname[32];
+	int unit, part;
+
+	/* Each disk, whole and by (GPT or MBR) partition. */
+	for (unit = 0; unit < userboot_disk_maxunit; unit++) {
+		for (part = 0; part <= 16; part++) {
+			if (part == 0)
+				snprintf(devname, sizeof(devname), "disk%d:",
+				    unit);
+			else
+				snprintf(devname, sizeof(devname), "disk%dp%d:",
+				    unit, part);
+			if (hammer2_probe_dev(devname) == 0 &&
+			    userboot_hammer2_disk[0] == '\0') {
+				strlcpy(userboot_hammer2_disk, devname,
+				    sizeof(userboot_hammer2_disk));
+				userboot_hammer2_disk[
+				    strlen(userboot_hammer2_disk) - 1] = '\0';
+			}
+		}
+	}
+}
+#endif
 
 #if defined(USERBOOT_ZFS_SUPPORT)
 static void
