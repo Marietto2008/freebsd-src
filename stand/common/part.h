@@ -50,7 +50,8 @@ enum partition_type {
 	PART_LINUX_SWAP,
 	PART_DOS,
 	PART_ISO9660,
-	PART_APFS
+	PART_APFS,
+	PART_HAMMER2
 };
 
 struct ptable_entry {
