@@ -369,6 +369,9 @@ struct arch_switch
 	/* Probe ZFS pool(s), if needed. */
 	void (*arch_zfs_probe)(void);
 
+	/* Probe the disk devices for HAMMER2 volumes */
+	void (*arch_hammer2_probe)(void);
+
 	/* Return the hypervisor name/type or NULL if not virtualized. */
 	const char *(*arch_hypervisor)(void);
 };

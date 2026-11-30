@@ -158,6 +158,7 @@ struct devsw {
 #define DEVT_CD		3
 #define DEVT_ZFS	4
 #define DEVT_FD		5
+#define DEVT_HAMMER2	6
     int		(*dv_init)(void);	/* early probe call */
     int		(*dv_strategy)(void *devdata, int rw, daddr_t blk,
 			size_t size, char *buf, size_t *rsize);
