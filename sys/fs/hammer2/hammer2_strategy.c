@@ -643,10 +643,24 @@ hammer2_assign_physical(hammer2_inode_t *ip, hammer2_chain_t **parentp,
 	hammer2_chain_t *chain;
 	hammer2_key_t key_dummy;
 	hammer2_off_t dedup_off;
+	char *nodedup = NULL;
 	int pradix;
 
 	KKASSERT(pblksize >= HAMMER2_ALLOC_MIN);
 	pradix = hammer2_getradix(pblksize);
+
+	/*
+	 * With check mode NONE a data block is overwritten in place
+	 * (hammer2_chain_modify()), so it must never be shared: just as
+	 * hammer2_dedup_record() does not offer such a block for dedup,
+	 * such a file must not adopt another block through dedup.  Whether
+	 * the block is shared is only known while the chain stays in memory
+	 * (CHAIN_DEDUPABLE); once the chain is reloaded from the media an
+	 * overwrite in place would write into the other file's block, and
+	 * a dedup hit on an in-place modify was ignored, leaving the old data.
+	 */
+	if (ip->meta.check_algo == HAMMER2_CHECK_NONE)
+		datap = &nodedup;
 
 	/*
 	 * Locate the chain associated with lbase, return a locked chain.
