@@ -181,6 +181,14 @@ mounted on it.
 If the pathname is a device,
 .Fn getmntpoint
 checks to see if it is currently mounted.
+If the name is neither, such as the
+.Ql vol@pfs
+specification of
+.Xr hammer2 4 ,
+.Fn getmntpoint
+looks for a mounted file system whose
+.Va f_mntfromname
+is that name.
 If there is an associated mount, a pointer to a
 .Vt "struct statfs"
 is returned.

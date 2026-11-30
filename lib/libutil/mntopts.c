@@ -177,9 +177,23 @@ getmntpoint(const char *name)
 	 * cause us to return NULL if prependdevtopath() returns NULL.
 	 */
 	if (stat(name, &devstat) != 0 &&
-	    (name[0] != '/' &&
-	     stat(prependdevtopath(name, device, devlen), &devstat) != 0))
+	    (name[0] == '/' ||
+	     stat(prependdevtopath(name, device, devlen), &devstat) != 0)) {
+		/*
+		 * Not a node.  (The test used to be name[0] != '/' && ..., so a
+		 * missing absolute path went on with devstat never filled in.)
+		 * Some file systems are named by a string that is not a device
+		 * path, such as hammer2's "vol@pfs" (hammer2(4)): match it with
+		 * the name the kernel recorded, which is what fstab(5) holds.
+		 * Without this, fsck -B never found a mounted hammer2 file
+		 * system and skipped it without a word.
+		 */
+		mntsize = getmntinfo(&mntbuf, MNT_NOWAIT);
+		for (i = 0; i < mntsize; i++)
+			if (strcmp(name, mntbuf[i].f_mntfromname) == 0)
+				return (&mntbuf[i]);
 		return (NULL);
+	}
 	if (S_ISCHR(devstat.st_mode) || S_ISBLK(devstat.st_mode))
 		isdev = 1;
 	else
