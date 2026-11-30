@@ -44,6 +44,7 @@
 #include <sys/uio.h>
 #include <sys/unistd.h>
 #include <sys/priv.h>
+#include <sys/rwlock.h>
 #include <sys/vmmeter.h>
 
 #include <vm/vm.h>
@@ -1357,9 +1358,26 @@ hammer2_bmap_impl(struct vop_bmap_args *ap)
 	hammer2_xop_start(&xop->head, &hammer2_bmap_desc);
 	error = hammer2_xop_collect(&xop->head, 0);
 	error = hammer2_error_to_errno(error);
-	if (error) {
-		if (error == ENOENT)
-			error = 0; /* sparse */
+	if (error == ENOENT) {
+		struct bufobj *bo = &ap->a_vp->v_bufobj;
+		struct buf *bp;
+
+		/*
+		 * Not on the media yet: HAMMER2 assigns a block when the
+		 * logical buffer is written, not at write(2), so data still
+		 * in a buffer of this vnode has no block.  For SEEK_DATA and
+		 * SEEK_HOLE (vn_bmap_seekhole(), the only caller in seek mode,
+		 * same 64KB logical blocks) that is data, not a hole: answering
+		 * "hole" made cp(1), through copy_file_range(2), skip it and
+		 * write zeros.  Any buffer counts, so a cached hole may be
+		 * reported as data, which costs only copying zeros.
+		 */
+		BO_RLOCK(bo);
+		bp = gbincore(bo, ap->a_bn);
+		BO_RUNLOCK(bo);
+		error = 0;
+		*ap->a_bnp = (bp != NULL) ? ap->a_bn : -1;
+	} else if (error) {
 		*ap->a_bnp = -1;
 	} else {
 		KKASSERT(xop->offset != HAMMER2_OFF_MASK);
