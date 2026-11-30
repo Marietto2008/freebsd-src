@@ -139,6 +139,11 @@ CRUNCH_PROGS_sbin+= zpool
 CRUNCH_PROGS_usr.sbin+= zdb
 .endif
 
+.if ${MK_HAMMER2} != "no"
+CRUNCH_PROGS_sbin+= fsck_hammer2
+CRUNCH_PROGS_sbin+= hammer2
+.endif
+
 # crunchgen does not like C++ programs; this should be fixed someday
 # CRUNCH_PROGS+= devd
 

@@ -3,4 +3,12 @@ Do not build the HAMMER2 kernel module and the
 .Xr newfs_hammer2 8
 and
 .Xr fsck_hammer2 8
-utilities.
+utilities, with
+.Nm hammer2
+and
+.Nm fsck_hammer2
+in
+.Pa /rescue ,
+and the daily
+.Xr periodic 8
+cleanup of HAMMER2 file systems.
