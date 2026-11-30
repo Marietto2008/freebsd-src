@@ -35,6 +35,9 @@
 #include <string.h>
 
 #include "bootstrap.h"
+#ifdef LOADER_HAMMER2_SUPPORT
+#include "libhammer2.h"
+#endif
 
 static int	autoboot(int timeout, char *prompt);
 static char	*getbootfile(int try);
@@ -408,6 +411,18 @@ notfound:
 			error = 0;
 			free(cp);
 		}
+#ifdef LOADER_HAMMER2_SUPPORT
+		/*
+		 * A HAMMER2 root has no "/" line in fstab: the kernel mounts
+		 * the PFS of currdev by the volume's fsid, the name GEOM gives
+		 * it whatever the disk is called (hammer2id).
+		 */
+		if (currdev != NULL && strncmp("hammer2:", currdev, 8) == 0 &&
+		    hammer2_currdev_rootspec(currdev, lbuf, sizeof(lbuf)) == 0) {
+			setenv("vfs.root.mountfrom", lbuf, 0);
+			error = 0;
+		}
+#endif
 	}
 
 	return(error);
