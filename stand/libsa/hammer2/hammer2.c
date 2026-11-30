@@ -159,6 +159,23 @@ h2_kend(const hammer2_blockref_t *bref)
 	return (bref->key + (((hammer2_key_t)1 << bref->keybits) - 1));
 }
 
+/*
+ * Key after everything bref covers, for scans that go on past a leaf:
+ * false at the end of the key space.  A leaf found for [kbeg, kend] may
+ * start before kbeg (keybits > 0 on corrupt media), so bref->key + 1
+ * would not always move forward.
+ */
+static bool
+h2_next(const hammer2_blockref_t *bref, hammer2_key_t *key)
+{
+	hammer2_key_t e = h2_kend(bref);
+
+	if (e == HAMMER2_KEY_MAX || e < *key)
+		return (false);
+	*key = e + 1;
+	return (true);
+}
+
 static uint32_t
 h2_crc(const void *buf, size_t size)
 {
@@ -686,9 +703,8 @@ h2_pfs_lookup(struct h2_vol *v, const char *name, struct h2_inode *pfs)
 			    memcmp(pfs->ip.filename, name, len) == 0)
 				return (0);
 		}
-		if (bref.key >= kend)
+		if (!h2_next(&bref, &key))
 			break;
-		key = bref.key + 1;
 	}
 	return (ENOENT);
 }
@@ -731,9 +747,8 @@ h2_pfs_foreach(struct h2_vol *v, int (*fn)(void *, const char *), void *arg)
 			if (error != 0)
 				return (error);
 		}
-		if (bref.key == HAMMER2_KEY_MAX)
+		if (!h2_next(&bref, &key))
 			return (0);
-		key = bref.key + 1;
 	}
 	return (EIO);
 }
@@ -860,9 +875,8 @@ h2_dir_lookup(struct h2_pfs *p, const struct h2_inode *dir, const char *name,
 				return (0);
 			break;
 		}
-		if (bref.key >= kend)
+		if (!h2_next(&bref, &key))
 			break;
-		key = bref.key + 1;
 	}
 	return (ENOENT);
 }
@@ -1134,8 +1148,9 @@ h2_readdir(struct h2_pfs *p, const struct h2_inode *dir, uint64_t *cookie,
 		    HAMMER2_KEY_MAX, &bref, 0);
 		if (error != 0)
 			return (error);
-		*cookie = bref.key == HAMMER2_KEY_MAX ? HAMMER2_KEY_MAX :
-		    bref.key + 1;
+		if (!h2_next(&bref, &key))
+			key = HAMMER2_KEY_MAX;
+		*cookie = key;
 		switch (bref.type) {
 		case HAMMER2_BREF_TYPE_DIRENT:
 			error = h2_dirent_name(p->p_vol, &bref, name, lenp);
