@@ -122,13 +122,40 @@ and
 .Cm sync .
 Any other option is rejected.
 .Ss Root file system
-To use a PFS as the root file system, set
+The UEFI loader reads single-volume HAMMER2 file systems.
+On the volume it boots from, it uses the PFS named by
+.Va hammer2_be
+in
+.Pa /efi/freebsd/loader.env
+on the EFI system partition, else the PFS labeled
+.Dq ROOT ;
+if neither exists it lists the PFSes and stays at its prompt.
+It passes the kernel
+.Va vfs.root.mountfrom
+set to
+.Ql hammer2:/dev/hammer2id/ Ns Ar fsid Ns @ Ns Ar pfs ,
+the name the
+.Pa hammer2id
+GEOM label gives the volume whatever its disk is called.
+A HAMMER2 root therefore has no
+.Ql /
+line in
+.Xr fstab 5
+and no
 .Va vfs.root.mountfrom
 in
-.Xr loader.conf 5
+.Xr loader.conf 5 .
+Boot environments are PFSes too, see
+.Xr hammer2be 8 .
+.Pp
+Without that loader, for instance with
+.Xr bhyveload 8
+.Fl h ,
+set
+.Va vfs.root.mountfrom
 to
 .Ql hammer2:
-followed by its specification.
+followed by the specification of the PFS.
 No mount options are needed.
 Before mounting the root, the kernel waits for every volume of the
 specification to appear, with the same timeout as for other file systems,
@@ -136,6 +163,55 @@ see
 .Va vfs.mountroot.timeout
 in
 .Xr loader.conf 5 .
+.Ss Installing a HAMMER2 root
+An installer that puts the root on HAMMER2 does the following:
+.Bl -enum
+.It
+Create GPT partitions of the types
+.Cm efi ,
+.Cm dragonfly-hammer2
+and, if wanted,
+.Cm freebsd-swap .
+.It
+Run
+.Nm newfs_hammer2 Fl L Cm ROOT
+on the
+.Cm dragonfly-hammer2
+partition.
+.It
+Mount
+.Ar partition Ns @ Ns Cm ROOT
+and install world and kernel into it.
+.It
+Make a FAT file system on the
+.Cm efi
+partition and copy
+.Pa /boot/loader.efi
+of the new system to
+.Pa /EFI/BOOT/BOOTX64.EFI
+on it, or register it as a boot entry with
+.Xr efibootmgr 8 .
+.It
+Write
+.Xr fstab 5
+with no
+.Ql /
+line; mount the EFI system partition on
+.Pa /boot/efi ,
+where
+.Xr hammer2be 8
+looks for it.
+.It
+Write
+.Pa /efi/freebsd/loader.env
+on the EFI system partition only to boot a PFS other than
+.Dq ROOT ,
+in the form
+.Xr hammer2be 8
+keeps it:
+.Ql hammer2_be= Ns Ar pfs
+without quotes, padded with newlines to 512 bytes.
+.El
 .Ss Emergency mode
 Emergency mode lets a nearly full file system remove files.
 It is not a mount option: it is enabled and disabled on a mounted file
@@ -179,7 +255,7 @@ The same, written in canonical form in
 .Pp
 Use the PFS labeled
 .Dq ROOT
-as the root file system, in
+as the root file system without the UEFI loader, in
 .Xr loader.conf 5 :
 .Bd -literal -offset indent
 vfs.root.mountfrom="hammer2:/dev/ada0p2@ROOT"
@@ -189,8 +265,11 @@ vfs.root.mountfrom="hammer2:/dev/ada0p2@ROOT"
 .Xr statfs 2 ,
 .Xr fstab 5 ,
 .Xr loader.conf 5 ,
+.Xr bhyveload 8 ,
+.Xr efibootmgr 8 ,
 .Xr fsck_hammer2 8 ,
 .Xr hammer2 8 ,
+.Xr hammer2be 8 ,
 .Xr mount 8 ,
 .Xr newfs_hammer2 8
 .Sh HISTORY
