@@ -165,6 +165,48 @@ h2_list_pfs(void *arg, const char *name)
 	return (0);
 }
 
+struct h2_bectx {
+	const char	*disk;
+	int		n;
+};
+
+static int
+h2_be_publish(void *arg, const char *name)
+{
+	struct h2_bectx *ctx = arg;
+	char var[32], val[sizeof("hammer2:") + DEV_DEVLEN + HAMMER2_PFSNAMELEN];
+
+	/* boot environments are ROOT and ROOT.<name> (hammer2be(8)) */
+	if (strcmp(name, "ROOT") != 0 && strncmp(name, "ROOT.", 5) != 0)
+		return (0);
+	snprintf(var, sizeof(var), "bootenvs[%d]", ctx->n++);
+	snprintf(val, sizeof(val), "hammer2:%s@%s", ctx->disk, name);
+	setenv(var, val, 1);
+	return (0);
+}
+
+/*
+ * The boot environments of the volume on disk, for the loader menu (D12):
+ * hammer2_be_root, hammer2_be_active and bootenvs[N] / bootenvs_count, as
+ * devspecs, like zfs publishes zfs_be_root, zfs_be_active and bootenvs.
+ */
+static void
+h2_bootenvs(struct h2_sadev *d, const char *pfs)
+{
+	struct h2_bectx ctx;
+	char val[sizeof("hammer2:") + DEV_DEVLEN + HAMMER2_PFSNAMELEN];
+
+	snprintf(val, sizeof(val), "hammer2:%s", d->d_name);
+	setenv("hammer2_be_root", val, 1);
+	snprintf(val, sizeof(val), "hammer2:%s@%s", d->d_name, pfs);
+	setenv("hammer2_be_active", val, 1);
+	ctx.disk = d->d_name;
+	ctx.n = 0;
+	(void)h2_pfs_foreach(&d->d_vol, h2_be_publish, &ctx);
+	snprintf(val, sizeof(val), "%d", ctx.n);
+	setenv("bootenvs_count", val, 1);
+}
+
 int
 hammer2_boot_pfs(const char *disk, char *pfs, size_t size)
 {
@@ -185,6 +227,7 @@ hammer2_boot_pfs(const char *disk, char *pfs, size_t size)
 		if (error == 0) {
 			free(ino);
 			strlcpy(pfs, be, size);
+			h2_bootenvs(d, pfs);
 			return (0);
 		}
 		printf("hammer2: %s: hammer2_be=\"%s\": no such PFS\n", disk,
@@ -194,6 +237,7 @@ hammer2_boot_pfs(const char *disk, char *pfs, size_t size)
 	free(ino);
 	if (error == 0) {
 		strlcpy(pfs, "ROOT", size);
+		h2_bootenvs(d, pfs);
 		return (0);
 	}
 	printf("hammer2: %s: no PFS to boot (neither hammer2_be nor ROOT); "
