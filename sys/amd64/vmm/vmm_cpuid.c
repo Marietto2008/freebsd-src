@@ -493,7 +493,7 @@ static int cpuid_leaf_b = 1;
 SYSCTL_INT(_hw_vmm_topology, OID_AUTO, cpuid_leaf_b, CTLFLAG_RDTUN,
     &cpuid_leaf_b, 0, NULL);
 
-static const char bhyve_id[12] = "bhyve bhyve ";
+static const char bhyve_id[12] = "KVMKVMKVM\0\0\0";
 
 /*
  * Compute ceil(log2(x)).  Returns -1 if x is zero.
@@ -774,7 +774,14 @@ legacy_emulate_cpuid(struct vcpu *vcpu, uint32_t *eax, uint32_t *ebx,
 			 * Don't expose VMX, SpeedStep, TME or SMX capability.
 			 * Advertise x2APIC capability and Hypervisor guest.
 			 */
-			regs[2] &= ~(CPUID2_VMX | CPUID2_EST | CPUID2_TM2);
+			regs[2] &= ~(CPUID2_EST | CPUID2_TM2);
+			{
+				int nested_virt = 0;
+				(void)vm_get_capability(vcpu,
+				    VM_CAP_NESTED_VIRT, &nested_virt);
+				if (!nested_virt)
+					regs[2] &= ~CPUID2_VMX;
+			}
 			regs[2] &= ~(CPUID2_SMX);
 
 			regs[2] |= CPUID2_HV;
