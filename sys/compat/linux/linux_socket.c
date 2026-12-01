@@ -55,7 +55,6 @@
 #ifdef INET6
 #include <netinet/icmp6.h>
 #include <netinet/ip6.h>
-#include <netinet6/ip6_var.h>
 #endif
 
 #ifdef COMPAT_LINUX32
@@ -2053,8 +2052,10 @@ linux_recvmmsg_common(struct thread *td, l_int s, struct l_mmsghdr *msg,
 		if (bsd_msg.msg_flags & MSG_OOB)
 			break;
 	}
-	if (error == 0)
+	if (datagrams != 0) {
 		td->td_retval[0] = datagrams;
+		error = 0;
+	}
 	fdrop(fp, td);
 	return (error);
 }

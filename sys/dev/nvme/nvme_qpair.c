@@ -818,6 +818,7 @@ nvme_abort_complete(void *arg, const struct nvme_completion *status)
 	 * a deferred abort: the tracker stays live to keep its CID
 	 * reserved, and the timeout handler escalates to a reset.
 	 */
+	atomic_subtract_int(&tr->qpair->ctrlr->outstanding_aborts, 1);
 	mtx_lock(&tr->qpair->lock);
 	if ((nvme_completion_is_error(status) || (status->cdw0 & 1) == 1) &&
 	    tr->qpair->act_tr[tr->cid] == tr &&
@@ -835,11 +836,13 @@ nvme_qpair_timeout(void *arg)
 	struct nvme_qpair	*qpair = arg;
 	struct nvme_controller	*ctrlr = qpair->ctrlr;
 	struct nvme_tracker	*tr;
+	struct nvme_tracker	*abort_tr[NVME_MAX_ABORTS_PER_PASS];
 	sbintime_t		now;
 	bool			idle = true;
 	bool			is_admin = qpair == &ctrlr->adminq;
 	bool			fast;
 	uint32_t		csts;
+	u_int			i, naborts;
 	uint8_t			cfs;
 
 	mtx_assert(&qpair->recovery, MA_OWNED);
@@ -953,6 +956,7 @@ do_reset:
 		 */
 		mtx_lock(&qpair->lock);
 		idle = true;
+		naborts = 0;
 		TAILQ_FOREACH(tr, &qpair->outstanding_tr, tailq) {
 			/*
 			 * Skip async commands, they are posted to the card for
@@ -984,10 +988,8 @@ do_reset:
 				 * queue which will reset the card if it
 				 * times out.
 				 */
-				tr->abort_state = NVME_ABORT_SENT;
-				nvme_ctrlr_cmd_abort(ctrlr,
-				    qpair->cid_base + tr->cid, qpair->id,
-				    nvme_abort_complete, tr);
+				if (naborts < nitems(abort_tr))
+					abort_tr[naborts++] = tr;
 			} else if (ctrlr->enable_aborts &&
 			    tr->abort_state == NVME_ABORT_SENT) {
 				continue;
@@ -1001,7 +1003,22 @@ do_reset:
 				goto do_reset;
 			}
 		}
+		for (i = 0; i < naborts; i++) {
+			if (atomic_fetchadd_int(&ctrlr->outstanding_aborts,
+			    1) > (int)ctrlr->cdata.acl) {
+				atomic_subtract_int(
+				    &ctrlr->outstanding_aborts, 1);
+				break;
+			}
+			abort_tr[i]->abort_state = NVME_ABORT_SENT;
+		}
+		naborts = i;
 		mtx_unlock(&qpair->lock);
+
+		for (i = 0; i < naborts; i++)
+			nvme_ctrlr_cmd_abort(ctrlr,
+			    qpair->cid_base + abort_tr[i]->cid, qpair->id,
+			    nvme_abort_complete, abort_tr[i]);
 		break;
 
 	case RECOVERY_WAITING:
@@ -1037,7 +1054,7 @@ nvme_qpair_submit_tracker(struct nvme_qpair *qpair, struct nvme_tracker *tr)
 {
 	struct nvme_request	*req;
 	struct nvme_controller	*ctrlr;
-	int timeout;
+	uint32_t timeout_ms;
 
 	mtx_assert(&qpair->lock, MA_OWNED);
 
@@ -1045,14 +1062,19 @@ nvme_qpair_submit_tracker(struct nvme_qpair *qpair, struct nvme_tracker *tr)
 	qpair->act_tr[tr->cid] = tr;
 	ctrlr = qpair->ctrlr;
 
-	if (req->timeout) {
+	if (req->timeout_ms != NVME_TIMEOUT_NONE) {
 		if (req->cb_fn == nvme_completion_poll_cb)
-			timeout = 1;
+			timeout_ms = 1000;
+		else if (req->timeout_ms != NVME_TIMEOUT_DEFAULT)
+			timeout_ms = req->timeout_ms;
+		else if (qpair->id == 0 && req->cmd.opc == NVME_OPC_FORMAT_NVM)
+			timeout_ms = ctrlr->format_timeout_period * 1000;
 		else if (qpair->id == 0)
-			timeout = ctrlr->admin_timeout_period;
+			timeout_ms = ctrlr->admin_timeout_period * 1000;
 		else
-			timeout = ctrlr->timeout_period;
-		tr->deadline = getsbinuptime() + timeout * SBT_1S;
+			timeout_ms = ctrlr->timeout_period * 1000;
+		tr->deadline = getsbinuptime() +
+		    (sbintime_t)timeout_ms * SBT_1MS;
 		if (!qpair->timer_armed) {
 			qpair->timer_armed = true;
 			callout_reset_sbt_on(&qpair->timer, SBT_1S / 2, SBT_1S / 2,

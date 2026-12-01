@@ -300,14 +300,6 @@ tmpfs_open(struct vop_open_args *v)
 	mode = v->a_mode;
 	node = VP_TO_TMPFS_NODE(vp);
 
-	/*
-	 * The file is still active but all its names have been removed
-	 * (e.g. by a "rmdir $(pwd)").  It cannot be opened any more as
-	 * it is about to die.
-	 */
-	if (node->tn_links < 1)
-		return (ENOENT);
-
 	/* If the file is marked append-only, deny write requests. */
 	if (node->tn_flags & APPEND && (mode & (FWRITE | O_APPEND)) == FWRITE)
 		error = EPERM;
@@ -678,6 +670,15 @@ tmpfs_write(struct vop_write_args *v)
 		return (0);
 	if (ioflag & IO_APPEND)
 		uio->uio_offset = node->tn_size;
+
+	/*
+	 * For better or worse, O_APPEND can be cleared after the file has been
+	 * opened with F_SETFL.  Only allow writes at the end for append-only
+	 * files.
+	 */
+	if ((node->tn_flags & APPEND) != 0 && uio->uio_offset != node->tn_size)
+		return (EPERM);
+
 	error = vn_rlimit_fsizex(vp, uio, VFS_TO_TMPFS(vp->v_mount)->
 	    tm_maxfilesize, &r, uio->uio_td);
 	if (error != 0) {
@@ -717,6 +718,13 @@ out:
 static int
 tmpfs_deallocate(struct vop_deallocate_args *v)
 {
+	struct tmpfs_node *node;
+
+	/* Deallocation would zero existing data in the file. */
+	node = VP_TO_TMPFS_NODE(v->a_vp);
+	if ((node->tn_flags & APPEND) != 0)
+		return (EPERM);
+
 	return (tmpfs_reg_punch_hole(v->a_vp, v->a_offset, v->a_len));
 }
 

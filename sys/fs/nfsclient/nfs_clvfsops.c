@@ -1268,6 +1268,9 @@ nfs_mount(struct mount *mp)
 	}
 	if (vfs_getopt(mp->mnt_optnew, "syskrb5", NULL, NULL) == 0)
 		newflag |= NFSMNT_SYSKRB5;
+	if (vfs_getopt(mp->mnt_optnew, "sec",
+		(void **) &secname, NULL) == 0)
+		nfs_sec_name(secname, &args.flags);
 	if (vfs_getopt(mp->mnt_optnew, "rdma", (void **)&opt, NULL) ==
 	    0) {
 		ret = sscanf(opt, "%d", &rdma_port);
@@ -1281,6 +1284,17 @@ nfs_mount(struct mount *mp)
 			error = EINVAL;
 			goto out;
 		}
+		if ((args.flags & (NFSMNT_INTEGRITY | NFSMNT_PRIVACY)) != 0) {
+			vfs_mount_error(mp, "RDMA is not supported for "
+			    "krb5i/krb5p");
+			error = EINVAL;
+			goto out;
+		}
+		if ((newflag & NFSMNT_TLS) != 0) {
+			vfs_mount_error(mp, "RDMA is not supported for TLS");
+			error = EINVAL;
+			goto out;
+		}
 		if (clnt_rdma_create_call == NULL) {
 			vfs_mount_error(mp, "RDMA requires the nfsclrdma.ko "
 			    "module be loaded");
@@ -1290,13 +1304,10 @@ nfs_mount(struct mount *mp)
 		newflag |= NFSMNT_RDMA;
 		/* Set readahead to 8, if not already set. */
 		if ((args.flags & NFSMNT_READAHEAD) == 0) {
-			args.readahead = 8;
+			args.readahead = 15;
 			args.flags |= NFSMNT_READAHEAD;
 		}
 	}
-	if (vfs_getopt(mp->mnt_optnew, "sec",
-		(void **) &secname, NULL) == 0)
-		nfs_sec_name(secname, &args.flags);
 
 	if (mp->mnt_flag & MNT_UPDATE) {
 		struct nfsmount *nmp = VFSTONFS(mp);

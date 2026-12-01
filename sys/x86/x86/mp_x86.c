@@ -404,6 +404,8 @@ topo_probe_intel_0xb(void)
 	u_int leaf;
 	u_int p[4] = { 0 };
 	int bits;
+	int max_type;
+	int prev_type;
 	int type;
 	int i;
 
@@ -413,17 +415,27 @@ topo_probe_intel_0xb(void)
 		cpuid_count(leaf, 0, p);
 	}
 	/* Fall back to leaf 0Bh (Extended Topology Enumeration). */
-	if (p[1] == 0) {
+	if ((p[1] & 0xffff) == 0) {
 		leaf = 0x0b;
 		cpuid_count(leaf, 0, p);
 	}
 	/* Fall back to leaf 04h (Deterministic Cache Parameters). */
-	if (p[1] == 0) {
+	if ((p[1] & 0xffff) == 0) {
 		topo_probe_intel_0x4();
 		return;
 	}
 
-	/* We only support three levels for now. */
+	/*
+	 * The sub-leaves are ordered from the smallest domain to the largest,
+	 * and each reports the shift that addresses the next domain up.  The
+	 * package is not enumerated: it is the domain above the last valid
+	 * sub-leaf, so the last shift is the package's.  Leaf 1Fh may
+	 * enumerate module, tile, die and die group levels above the core
+	 * level; they are not represented in the topology, but they must not
+	 * be mistaken for the package boundary.
+	 */
+	max_type = leaf == 0x1f ? CPUID_TYPE_DIEGRP : CPUID_TYPE_CORE;
+	prev_type = CPUID_TYPE_INVAL;
 	for (i = 0; ; i++) {
 		cpuid_count(leaf, i, p);
 
@@ -433,12 +445,41 @@ topo_probe_intel_0xb(void)
 		if (type == 0)
 			break;
 
+		/*
+		 * No level type marks the package, so cross-check what is
+		 * reported instead.  A level cannot cover fewer APIC IDs than
+		 * the level below it; ignore one that claims to.
+		 */
+		if (bits < pkg_id_shift) {
+			printf("WARNING: ignoring CPUID leaf %#x sub-leaf %d: "
+			    "type %d shift %d is below shift %d\n", leaf, i,
+			    type, bits, pkg_id_shift);
+			continue;
+		}
+
+		/*
+		 * The order of the level types defined so far is fixed, but
+		 * their values are not ordered in general: leaf 1Fh may come
+		 * to report a new type, with a larger value, between two of
+		 * them.  Leaf 0Bh defines only the SMT and core levels.
+		 * Whatever its type, a level's shift still bounds the package.
+		 */
+		if (type <= max_type) {
+			if (type <= prev_type)
+				printf("WARNING: CPUID leaf %#x sub-leaf %d "
+				    "has level type %d out of order\n", leaf,
+				    i, type);
+			prev_type = type;
+		} else if (leaf == 0x0b)
+			printf("WARNING: CPUID leaf 0xb sub-leaf %d has "
+			    "reserved level type %d\n", i, type);
+
+		pkg_id_shift = bits;
 		if (type == CPUID_TYPE_SMT)
 			core_id_shift = bits;
-		else if (type == CPUID_TYPE_CORE)
-			pkg_id_shift = bits;
-		else if (bootverbose)
-			printf("Topology level type %d shift: %d\n", type, bits);
+		else if (type != CPUID_TYPE_CORE && bootverbose)
+			printf("Topology level type %d shift: %d\n", type,
+			    bits);
 	}
 
 	if (pkg_id_shift < core_id_shift) {
@@ -1335,6 +1376,7 @@ ipi_bitmap_handler(struct trapframe *frame)
 	struct thread *td;
 	int cpu = PCPU_GET(cpuid);
 	u_int ipi_bitmap;
+	bool do_preempt = true;
 
 	kasan_mark(frame, sizeof(*frame), sizeof(*frame), 0);
 	kmsan_mark(frame, sizeof(*frame), KMSAN_STATE_INITED);
@@ -1343,45 +1385,52 @@ ipi_bitmap_handler(struct trapframe *frame)
 	ipi_bitmap = atomic_readandclear_int(&cpuid_to_pcpu[cpu]->
 	    pc_ipi_bitmap);
 
-	/*
-	 * sched_preempt() must be called to clear the pending preempt
-	 * IPI to enable delivery of further preempts.  However, the
-	 * critical section will cause extra scheduler lock thrashing
-	 * when used unconditionally.  Only critical_enter() if
-	 * hardclock must also run, which requires the section entry.
-	 */
-	if (ipi_bitmap & (1 << IPI_HARDCLOCK))
-		critical_enter();
-
 	td->td_intr_nesting_level++;
 	oldframe = td->td_intr_frame;
 	td->td_intr_frame = frame;
+
+#ifdef COUNT_IPIS
+	if (ipi_bitmap & (1 << IPI_AST))
+		(*ipi_ast_counts[cpu])++;
+	if (ipi_bitmap & (1 << IPI_HARDCLOCK))
+		(*ipi_hardclock_counts[cpu])++;
+	if (ipi_bitmap & (1 << IPI_PREEMPT))
+		(*ipi_preempt_counts[cpu])++;
+#endif
+
 #if defined(STACK) || defined(DDB)
 	if (ipi_bitmap & (1 << IPI_TRACE))
 		stack_capture_intr();
 #endif
-	if (ipi_bitmap & (1 << IPI_PREEMPT)) {
-#ifdef COUNT_IPIS
-		(*ipi_preempt_counts[cpu])++;
-#endif
-		sched_preempt(td);
+	if (ipi_bitmap & (1 << IPI_HARDCLOCK)) {
+		/*
+		 * Enter a critical section so that hardclockintr() can execute
+		 * entirely without preemption (as it calls code that can enter
+		 * critical sections).
+		 */
+		critical_enter();
+		hardclockintr();
+		/*
+		 * If we are going to preempt now, do not let sched_preempt() do
+		 * an unnecessary extra preemption below.
+		 */
+		if (td->td_owepreempt != 0)
+			do_preempt = false;
+		critical_exit();
 	}
 	if (ipi_bitmap & (1 << IPI_AST)) {
-#ifdef COUNT_IPIS
-		(*ipi_ast_counts[cpu])++;
-#endif
 		/* Nothing to do for AST */
 	}
-	if (ipi_bitmap & (1 << IPI_HARDCLOCK)) {
-#ifdef COUNT_IPIS
-		(*ipi_hardclock_counts[cpu])++;
-#endif
-		hardclockintr();
-	}
+	/*
+	 * sched_preempt() causes an immediate switch to another thread when not
+	 * executing in a critical section.  In order to ensure that all other
+	 * IPIs are processed in due course (in particular, hardclockintr()), it
+	 * has to be called last.
+	 */
+	if (ipi_bitmap & (1 << IPI_PREEMPT) && do_preempt)
+		sched_preempt(td);
 	td->td_intr_frame = oldframe;
 	td->td_intr_nesting_level--;
-	if (ipi_bitmap & (1 << IPI_HARDCLOCK))
-		critical_exit();
 }
 
 /*

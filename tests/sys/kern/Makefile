@@ -45,6 +45,12 @@ ATF_TESTS_C+=	resolve_beneath_test
 ATF_TESTS_C+=	sched_affinity
 ATF_TESTS_C+=	shutdown_dgram
 ATF_TESTS_C+=	sigaltstack
+.if ${MACHINE_ARCH:Mpowerpc64*} != ""
+ATF_TESTS_C+=	sigreturn_fpregs
+SRCS.sigreturn_fpregs=	sigreturn_fpregs.c sigreturn_fpregs_ppc64.S
+LIBADD.sigreturn_fpregs+=	pthread
+TEST_METADATA.sigreturn_fpregs+=	is_exclusive="true"
+.endif
 ATF_TESTS_C+=	sigwait
 ATF_TESTS_C+=	socket_accept
 ATF_TESTS_C+=	socket_accf
@@ -76,6 +82,9 @@ ATF_TESTS_C+=	waitpid_nohang
 ATF_TESTS_C+=	pdeathsig
 ATF_TESTS_C+=	sigsys
 TEST_METADATA.sigsys+=	is_exclusive="true"
+.if ${MACHINE_ARCH:M*64*}
+ATF_TESTS_C+=	vn_io_fault1
+.endif
 
 ATF_TESTS_SH+=	coredump_phnum_test
 ATF_TESTS_SH+=	logsigexit_test
@@ -131,19 +140,7 @@ NETBSD_ATF_TESTS_C+=	sysv_test
 CFLAGS.mqueue_test+=	-I${SRCTOP}/tests
 LIBADD.mqueue_test+=	rt
 LIBADD.tty_pts+=	util
-
-ATF_TESTS_C+=	libkern_crc32
-SRCS.libkern_crc32+=	libkern_crc32.c
-.PATH: ${SRCTOP}/sys/libkern
-SRCS.libkern_crc32+=	gsb_crc32.c
-CFLAGS.libkern_crc32+=	-DTESTING
-.if ${MACHINE_ARCH} == "amd64" || ${MACHINE_ARCH} == "i386"
-.PATH: ${SRCTOP}/sys/libkern/x86
-SRCS.libkern_crc32+=	crc32_sse42.c
-.elif ${MACHINE_CPUARCH} == "aarch64"
-.PATH: ${SRCTOP}/sys/libkern/arm64
-SRCS.libkern_crc32+=	crc32c_armv8.S
-.endif
+TEST_METADATA.mqueue_test+=	required_kmods="mqueuefs"
 
 CFLAGS.subr_physmem.c+=	-D_WANT_FREEBSD_BITSET
 SRCS.subr_physmem_test+= subr_physmem_test.c subr_physmem.c
