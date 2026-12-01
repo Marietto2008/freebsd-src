@@ -301,8 +301,18 @@ function core.kernelList()
 	return core.cached_kernels
 end
 
+-- Boot environments come from zfs or hammer2, depending on currdev.
+local function bootenvProvider()
+	local c = loader.getenv("currdev")
+
+	if c ~= nil and c:match("^hammer2:") then
+		return "hammer2"
+	end
+	return "zfs"
+end
+
 function core.bootenvDefault()
-	return loader.getenv("zfs_be_active")
+	return loader.getenv(bootenvProvider() .. "_be_active")
 end
 
 function core.bootenvFilter(func)
@@ -318,7 +328,12 @@ function core.bootenvIter()
 	local envs = core.bootenvList()
 
 	if #envs ~= 0 then
-		local root = "zfs:" .. loader.getenv("zfs_be_root") .. "/"
+		local root
+		if bootenvProvider() == "hammer2" then
+			root = loader.getenv("hammer2_be_root") .. "@"
+		else
+			root = "zfs:" .. loader.getenv("zfs_be_root") .. "/"
+		end
 
 		for idx, bespec in ipairs(envs) do
 			bespec = bespec:gsub("^" .. root, "")
@@ -468,6 +483,20 @@ function core.isZFSBoot()
 	return false
 end
 
+function core.isHAMMER2Boot()
+	local c = loader.getenv("currdev")
+
+	if c ~= nil then
+		return c:match("^hammer2:") ~= nil
+	end
+	return false
+end
+
+-- Booted from a device with boot environments (zfs or hammer2)
+function core.isBEBoot()
+	return core.isZFSBoot() or core.isHAMMER2Boot()
+end
+
 function core.isFramebufferConsole()
 	local c = loader.getenv("console")
 	if c ~= nil then
@@ -583,6 +612,27 @@ function core.nextConsoleChoice()
 end
 
 function core.switchBE(env)
+	if bootenvProvider() == "hammer2" then
+		-- a PFS name, or a hammer2:<disk>@<pfs> devspec
+		if not env:match("^hammer2:") then
+			local root = loader.getenv("hammer2_be_root")
+
+			if not root then
+				print("HAMMER2 BE root not available -- " ..
+				    "no action taken")
+				return
+			end
+			env = root .. "@" .. env
+		end
+		-- the loader derives vfs.root.mountfrom from currdev
+		loader.unsetenv("vfs.root.mountfrom")
+		loader.setenv("currdev", env .. ":")
+		config.reload()
+		if loader.getenv("kernelname") ~= nil then
+			loader.perform("unload")
+		end
+		return
+	end
 	-- This branch will most likely be taken by the switch-be CLI command,
 	-- not by the menu.  We could do some more validation that it's a valid
 	-- BE and let the user fully specify a zfs:be/dataset to avoid the

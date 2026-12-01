@@ -392,7 +392,7 @@ menu.welcome = {
 		boot_envs = {
 			entry_type = core.MENU_SUBMENU,
 			visible = function()
-				return core.isZFSBoot() and
+				return core.isBEBoot() and
 				    #core.bootenvList() > 1
 			end,
 			name = "Boot " .. color.highlight("E") .. "nvironments",
