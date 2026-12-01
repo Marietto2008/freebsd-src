@@ -51,6 +51,7 @@ enum alias {
 	ALIAS_HIFIVE_BBL,
 	ALIAS_XBOOTLDR,
 	ALIAS_HIFIVE_FSBL,
+	ALIAS_DFBSD_HAMMER2,
 	/* end */
 	ALIAS_COUNT		/* Keep last! */
 };

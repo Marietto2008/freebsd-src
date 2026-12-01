@@ -62,6 +62,7 @@ static struct {
 	{ "hifive-bbl", ALIAS_HIFIVE_BBL },
 	{ "xbootldr", ALIAS_XBOOTLDR },
 	{ "hifive-fsbl", ALIAS_HIFIVE_FSBL },
+	{ "dragonfly-hammer2", ALIAS_DFBSD_HAMMER2 },
 	{ NULL, ALIAS_NONE }		/* Keep last! */
 };
 
