@@ -114,8 +114,11 @@ Make the next boots use
 writing
 .Va hammer2_be
 to
+.Pa loader.env .
+FAT has no atomic rename, so
 .Pa loader.env
-through a temporary file, fsync and rename.
+is kept at 512 bytes, padded with newlines, and rewritten in place: a single
+sector write, with no cluster allocated or freed.
 A pending one-shot boot is cancelled.
 With
 .Fl t ,

@@ -245,15 +245,27 @@ env_read(const char *path, char *pfs)
 }
 
 /*
- * Replace the hammer2_be line of the env file path on the ESP (keeping the
- * other lines) with "hammer2_be=<pfs>": a temporary file, fsync, rename,
- * fsync of the directory.
+ * Set hammer2_be in the env file path on the ESP, keeping its other lines.
+ *
+ * FAT has no atomic rename: msdosfs removes the target before it renames
+ * the source, and a crash in between leaves no loader.env at all (the
+ * loader then boots ROOT, not the BE asked for) and a lost cluster that
+ * stops the boot at fsck (V6, P5).  So the file always has ENV_SIZE bytes,
+ * padded with newlines, which boot_parse_cmdline() skips, and an update
+ * rewrites it in place: no cluster is allocated or freed, and the content
+ * is a single sector write.  Only the first write, of a missing file or of
+ * one of another size, goes through a temporary file and rename.
  */
+#define	ENV_SIZE	512
+
 static void
 env_write(const char *path, const char *pfs)
 {
 	char full[MAXPATHLEN], tmp[MAXPATHLEN], dir[MAXPATHLEN], line[512];
-	FILE *in, *out;
+	char buf[ENV_SIZE];
+	struct stat st;
+	size_t len, n;
+	FILE *in;
 	int fd;
 
 	snprintf(dir, sizeof(dir), "%s%s", esp, ENV_DIR);
@@ -265,21 +277,48 @@ env_write(const char *path, const char *pfs)
 			err(EX_CANTCREAT, "%s", dir);
 	}
 	snprintf(full, sizeof(full), "%s%s", esp, path);
-	snprintf(tmp, sizeof(tmp), "%s.tmp", full);
-	fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-	if (fd < 0 || (out = fdopen(fd, "w")) == NULL)
-		err(EX_CANTCREAT, "%s", tmp);
+
+	/* the new content: the other lines, then hammer2_be */
+	len = 0;
 	in = fopen(full, "r");
 	if (in != NULL) {
-		while (fgets(line, sizeof(line), in) != NULL)
-			if (strncmp(line, ENV_VAR, sizeof(ENV_VAR) - 1) != 0)
-				fputs(line, out);
+		while (fgets(line, sizeof(line), in) != NULL) {
+			if (line[0] == '\n' ||
+			    strncmp(line, ENV_VAR, sizeof(ENV_VAR) - 1) == 0)
+				continue;
+			n = strlen(line);
+			if (len + n > sizeof(buf))
+				errx(EX_DATAERR, "%s is larger than %d bytes",
+				    full, ENV_SIZE);
+			memcpy(buf + len, line, n);
+			len += n;
+		}
 		fclose(in);
 	}
-	fprintf(out, "%s%s\n", ENV_VAR, pfs);
-	if (fflush(out) != 0 || fsync(fd) != 0)
+	n = snprintf(line, sizeof(line), "%s%s\n", ENV_VAR, pfs);
+	if (len + n > sizeof(buf))
+		errx(EX_DATAERR, "%s would be larger than %d bytes", full,
+		    ENV_SIZE);
+	memcpy(buf + len, line, n);
+	len += n;
+	memset(buf + len, '\n', sizeof(buf) - len);
+
+	if (stat(full, &st) == 0 && st.st_size == ENV_SIZE) {
+		fd = open(full, O_WRONLY);
+		if (fd < 0)
+			err(EX_IOERR, "%s", full);
+		if (pwrite(fd, buf, sizeof(buf), 0) != sizeof(buf) ||
+		    fsync(fd) != 0)
+			err(EX_IOERR, "%s", full);
+		close(fd);
+		return;
+	}
+	snprintf(tmp, sizeof(tmp), "%s.tmp", full);
+	fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	if (fd < 0 || write(fd, buf, sizeof(buf)) != sizeof(buf) ||
+	    fsync(fd) != 0)
 		err(EX_IOERR, "%s", tmp);
-	fclose(out);
+	close(fd);
 	if (rename(tmp, full) != 0)
 		err(EX_IOERR, "rename %s", full);
 	fd = open(dir, O_RDONLY | O_DIRECTORY);
