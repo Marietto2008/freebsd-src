@@ -1,0 +1,179 @@
+.\"-
+.\" SPDX-License-Identifier: BSD-2-Clause
+.\"
+.\" Copyright (c) 2026 Marietto
+.\"
+.\" Redistribution and use in source and binary forms, with or without
+.\" modification, are permitted provided that the following conditions
+.\" are met:
+.\" 1. Redistributions of source code must retain the above copyright
+.\"    notice, this list of conditions and the following disclaimer.
+.\" 2. Redistributions in binary form must reproduce the above copyright
+.\"    notice, this list of conditions and the following disclaimer in the
+.\"    documentation and/or other materials provided with the distribution.
+.\"
+.\" THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+.\" ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+.\" IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+.\" ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+.\" FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+.\" DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+.\" OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+.\" HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+.\" LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+.\" OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+.\" SUCH DAMAGE.
+.\"
+.Dd December 1, 2026
+.Dt HAMMER2BE 8
+.Os
+.Sh NAME
+.Nm hammer2be
+.Nd manage boot environments on a HAMMER2 root
+.Sh SYNOPSIS
+.Nm
+.Op Fl E Ar esp
+.Cm list
+.Nm
+.Cm create
+.Op Fl e Ar source
+.Ar name
+.Nm
+.Op Fl E Ar esp
+.Cm activate
+.Op Fl t
+.Ar name
+.Nm
+.Op Fl E Ar esp
+.Cm destroy
+.Ar name
+.Nm
+.Op Fl E Ar esp
+.Cm rename
+.Ar old new
+.Nm
+.Cm mount
+.Ar name
+.Op Ar directory
+.Nm
+.Cm umount
+.Op Fl f
+.Ar name
+.Sh DESCRIPTION
+On a system whose root is a HAMMER2 file system, a boot environment is a
+PFS of the root volume named
+.Dq ROOT
+or
+.Dq ROOT. Ns Ar name .
+The UEFI loader boots the PFS named by
+.Va hammer2_be
+in
+.Pa /efi/freebsd/loader.env
+on the EFI system partition, or
+.Dq ROOT
+if it is not set, and passes the kernel
+.Va vfs.root.mountfrom
+.Dq hammer2:/dev/hammer2id/ Ns Ar fsid Ns @ Ns Ar pfs .
+.Pp
+A
+.Ar name
+given without the
+.Dq ROOT.
+prefix gets it.
+Names may contain only letters, digits,
+.Ql \&. ,
+.Ql _
+and
+.Ql - :
+.Pa loader.env
+is read like a kernel command line and its values are not quoted.
+.Pp
+The EFI system partition must be mounted on
+.Pa /boot/efi ,
+or on the directory given with
+.Fl E .
+.Bl -tag -width "activate"
+.It Cm list
+List the boot environments.
+The Active column shows
+.Sq N
+for the running one,
+.Sq R
+for the one the next boots will use and
+.Sq T
+for the one the next boot only will use.
+.It Cm create
+Create
+.Ar name
+as a snapshot of the running boot environment, or of
+.Ar source .
+A source that is not mounted is mounted for the time of the snapshot.
+.It Cm activate
+Make the next boots use
+.Ar name ,
+writing
+.Va hammer2_be
+to
+.Pa loader.env
+through a temporary file, fsync and rename.
+A pending one-shot boot is cancelled.
+With
+.Fl t ,
+use
+.Ar name
+for the next boot only: it is written to
+.Pa /efi/freebsd/loader.env.next
+and the
+.Va NextLoaderEnv
+UEFI variable points the loader to it; the loader deletes the variable when
+it reads it.
+.It Cm destroy
+Destroy the PFS of
+.Ar name .
+The running, the active and a mounted boot environment cannot be destroyed,
+nor
+.Dq ROOT .
+.It Cm rename
+Rename
+.Ar old
+to
+.Ar new ,
+under the same conditions as
+.Cm destroy .
+HAMMER2 has no way to rename a PFS: the new one is a snapshot of the old one,
+which is then destroyed.
+.It Cm mount
+Mount
+.Ar name
+on
+.Ar directory ,
+or on a new directory under
+.Pa /tmp ,
+and print it.
+.It Cm umount
+Unmount
+.Ar name ,
+forcibly with
+.Fl f .
+.El
+.Sh EXAMPLES
+Try an upgrade in a new boot environment, once:
+.Bd -literal -offset indent
+hammer2be create upgrade
+hammer2be mount upgrade /mnt
+\&... upgrade /mnt ...
+hammer2be umount upgrade
+hammer2be activate -t upgrade
+shutdown -r now
+.Ed
+.Pp
+If it works, keep it:
+.Dl hammer2be activate upgrade
+.Sh SEE ALSO
+.Xr efivar 8 ,
+.Xr hammer2 8 ,
+.Xr loader.efi 8
+.Sh BUGS
+Space taken by a destroyed boot environment is returned by the bulkfree
+scans of
+.Xr hammer2 8 .
