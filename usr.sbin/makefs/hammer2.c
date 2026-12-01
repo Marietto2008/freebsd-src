@@ -65,7 +65,7 @@ hammer2_prep_opts(fsinfo_t *fsopts)
 {
 	hammer2_opt_t *h2_opt = ecalloc(1, sizeof(*h2_opt));
 	const option_t hammer2_options[] = {
-		{ 'L', "label", h2_opt->label, OPT_STRBUF, 1,
+		{ 'L', "label", h2_opt->label, OPT_STRARRAY, 1,
 		    sizeof(h2_opt->label), "PFS label (default ROOT)" },
 		{ 'c', "comp", &h2_opt->comp, OPT_STRPTR, 0, 0,
 		    "compression: none, autozero, lz4, zlib[:6-9]" },
