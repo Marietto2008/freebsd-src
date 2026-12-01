@@ -789,7 +789,8 @@ again:
 	 * requires recursive lock.
 	 */
 	nip->refs = 1;
-	hammer2_mtx_init_recurse(&nip->lock, "h2ip");
+	/* a directory and its entry are locked together (mkdir, rename) */
+	hammer2_mtx_init_recurse_dupok(&nip->lock, "h2ip");
 	hammer2_mtx_init(&nip->truncate_lock, "h2ip_tr");
 	/*
 	 * nip was just allocated and is not on the inum hash yet, so nobody

@@ -187,6 +187,20 @@ hammer2_mtx_init_recurse(hammer2_mtx_t *p, const char *s)
 	sx_init_flags(&p->lock, s, SX_RECURSE);
 }
 
+/*
+ * For a lock class whose locks are nested by design, parent and child of
+ * the same type (chains of a tree, two inodes): WITNESS then reports every
+ * nesting as "acquiring duplicate lock of same type".  DUPOK silences only
+ * that; lock order against other classes and recursion on the same lock
+ * are still checked.
+ */
+static __inline void
+hammer2_mtx_init_recurse_dupok(hammer2_mtx_t *p, const char *s)
+{
+	bzero(p, sizeof(*p));
+	sx_init_flags(&p->lock, s, SX_RECURSE | SX_DUPOK);
+}
+
 static __inline void
 hammer2_mtx_ex(hammer2_mtx_t *p)
 {
@@ -338,6 +352,13 @@ static __inline void
 hammer2_spin_init(hammer2_spin_t *p, const char *s)
 {
 	sx_init(p, s);
+}
+
+/* See hammer2_mtx_init_recurse_dupok(). */
+static __inline void
+hammer2_spin_init_dupok(hammer2_spin_t *p, const char *s)
+{
+	sx_init_flags(p, s, SX_DUPOK);
 }
 
 static __inline void
