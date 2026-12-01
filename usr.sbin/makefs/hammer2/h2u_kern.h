@@ -58,6 +58,7 @@
 #include <unistd.h>
 
 #include <machine/atomic.h>
+#include <sys/kassert.h>	/* its kernel KASSERT is copied in h2u_consts.h */
 #include <sys/bio.h>
 #include <sys/dirent.h>
 #include <sys/disk_zone.h>
@@ -69,6 +70,11 @@
 #include <vm/vm.h>
 
 /* named first in the kernel prototypes below: declared here at file scope */
+/* the one thread; the generated headers below already name it */
+struct thread;
+extern struct thread *h2u_curthread;
+#define	curthread	h2u_curthread
+
 struct knlist;
 struct malloc_type;
 struct mntarg;
@@ -130,9 +136,6 @@ char	*h2u_libc_strdup(const char *);
 extern int	ticks;
 extern int	hz;
 extern u_long	maxphys;
-struct thread;
-extern struct thread *h2u_curthread;
-#define	curthread	h2u_curthread
 
 /*
  * Locks.  In the kernel sx_xlock() and the others are macros over

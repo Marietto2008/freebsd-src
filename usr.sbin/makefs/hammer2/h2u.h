@@ -35,10 +35,21 @@
 
 /* h2u_vfs.c */
 void	h2u_vfs_init(void);
+struct vnode *h2u_dev_create(const char *, int, off_t, u_int);
+int	h2u_mount(struct vfsops *, const char *, const char *, const char *,
+	    uint64_t, struct mount **);
+int	h2u_unmount(struct mount *, int);
+/* the branch of _vn_lock() (copied) for VI_DELAYED_SETSIZE */
+int	vn_lock_delayed_setsize(struct vnode *, int, const char *, int);
 /* defined in the generated vnode_if.c, called by a SYSINIT in the kernel */
 void	vfs_vector_op_register(struct vop_vector *);
 
 /* h2u_buf.c */
+extern struct buf_ops buf_ops_bio;
+extern long h2u_maxlruspace;
 b_strategy_t	h2u_g_vfs_strategy;
+struct g_provider *h2u_g_provider(const char *, int, off_t, u_int);
+int	h2u_vinvalbuf(struct vnode *, int);
+void	h2u_buf_stats(long *, long *);
 
 #endif /* !_H2U_H_ */

@@ -42,7 +42,10 @@ EOF
 } | awk '$0 == "@@" { c = 1; next } !c { lib[$0]; next } !($0 in lib)' |
 while read -r sym; do
 	case "$sym" in
-	__start_set_*|__stop_set_*) continue ;;
+	# the bounds of the sections, made by the linker
+	__start_*|__stop_*) continue ;;
+	# the runtime of the sanitizers, linked by cc -fsanitize
+	__asan_*|__ubsan_*|__sanitizer_*|__lsan_*) continue ;;
 	esac
 	printf '\nvoid %s(void);\nvoid\n%s(void)\n{\n\th2u_unimplemented("%s");\n}\n' \
 	    "$sym" "$sym" "$sym"

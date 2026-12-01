@@ -497,6 +497,41 @@ rw_runlock(struct rwlock *rw)
 	rw->rw_lock--;
 }
 
+/* As lockinit() of sys/kern/kern_lock.c, for the flags h2u looks at. */
+void
+lockinit(struct lock *lk, int pri, const char *wmesg, int timo, int flags)
+{
+
+	h2u_lock_init(&lk->lock_object, wmesg,
+	    ((flags & LK_CANRECURSE) != 0 ? LO_RECURSABLE : 0) |
+	    (flags & LK_NOSHARE));
+	lk->lk_lock = 0;
+	lk->lk_exslpfail = 0;
+	lk->lk_timo = timo;
+	lk->lk_pri = pri;
+}
+
+void
+lockdestroy(struct lock *lk)
+{
+
+	h2u_lock_check(&lk->lock_object, "lockdestroy");
+	if (lk->lk_lock != 0)
+		panic("lockdestroy: lockmgr \"%s\" still held",
+		    lk->lock_object.lo_name);
+	lk->lock_object.lo_flags &= ~LO_INITIALIZED;
+}
+
+/* every holder is curthread: never LK_EXCLOTHER */
+int
+lockstatus(const struct lock *lk)
+{
+
+	if (H2U_X(lk->lk_lock) != 0)
+		return (LK_EXCLUSIVE);
+	return (H2U_S(lk->lk_lock) != 0 ? LK_SHARED : 0);
+}
+
 /*
  * lockmgr(9), for the vnode and buffer locks.  LK_NOWAIT turns a wait into
  * EBUSY as in the kernel; LK_SLEEPFAIL, LK_TIMELOCK and the priorities only
@@ -512,6 +547,10 @@ lockmgr(struct lock *lk, u_int flags, struct mtx *ilk)
 	h2u_lock_check(lo, "lockmgr");
 	x = H2U_X(lk->lk_lock);
 	s = H2U_S(lk->lk_lock);
+	/* as lockmgr_lock_flags(): a lock that cannot be shared */
+	if ((flags & LK_TYPE_MASK) == LK_SHARED &&
+	    (lo->lo_flags & LK_NOSHARE) != 0)
+		flags = (flags & ~LK_TYPE_MASK) | LK_EXCLUSIVE;
 	switch (flags & LK_TYPE_MASK) {
 	case LK_SHARED:
 		if (x != 0) {

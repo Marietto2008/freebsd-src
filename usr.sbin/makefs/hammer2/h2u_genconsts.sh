@@ -47,12 +47,14 @@ sys/lockmgr.h	LK_TYPE_MASK LK_DOWNGRADE LK_DRAIN LK_EXCLOTHER LK_EXCLUSIVE LK_RE
 sys/mutex.h	MTX_DEF MTX_SPIN MTX_RECURSE MTX_NOWITNESS MTX_DUPOK
 sys/namei.h
 sys/namei.h	LOCKLEAF LOCKPARENT WANTPARENT FOLLOW NOFOLLOW LOCKSHARED
-sys/namei.h	MAKEENTRY ISSYMLINK ISLASTCN ISDOTDOT
+sys/namei.h	MAKEENTRY ISSYMLINK ISLASTCN ISDOTDOT NOEXECCHECK
 sys/stat.h	APPEND IMMUTABLE OPAQUE NOUNLINK
 sys/errno.h	ERESTART EJUSTRETURN ENOIOCTL EDIRIOCTL ERELOOKUP
 sys/mount.h	MBF_NOWAIT MBF_MNTLSTLOCK
 sys/event.h	KNF_LISTLOCKED KNF_NOKQLOCK
-sys/vnode.h	SKIPSYSTEM FORCECLOSE WRITECLOSE EARLYFLUSH VOP_PANIC
+sys/priority.h	PRI_MIN_KERN PRIBIO
+sys/bio.h	bio_error
+sys/vnode.h	V_SAVE SKIPSYSTEM FORCECLOSE WRITECLOSE EARLYFLUSH VOP_PANIC VOP_NULL VOP_EBADF VOP_EINVAL VOP_EOPNOTSUPP
 EOF
 
 # Structures the kernel declares behind _KERNEL, copied whole the same way:
@@ -106,6 +108,7 @@ while read -r hdr start; do
 	    { echo "h2u_genconsts.sh: branch $start not found in $hdr" >&2; exit 1; }
 done <<'EOF'
 sys/sdt.h	#ifndef@KDTRACE_HOOKS
+sys/kassert.h	#if@(defined(_KERNEL)@&&@defined(INVARIANTS))@||@defined(_STANDALONE)
 EOF
 
 echo '#endif /* !_H2U_CONSTS_H_ */'
@@ -146,17 +149,17 @@ sys/buf.h	nbuf hibufspace getblk breadn_flags bdwrite bawrite bqrelse brelse buf
 sys/bio.h	biowait
 sys/buf.h	vfs_bio_brelse vfs_bio_clrbuf vfs_bio_set_flags cluster_read cluster_write cluster_init_vn
 sys/buf.h	buf_dirty_count_severe runningbufwakeup vfs_bio_getpages
-sys/vnode.h	desiredvnodes vfs_cache_lookup vop_stdfdatasync_buf fifo_specops default_vnodeops vop_panic
+sys/vnode.h	desiredvnodes vfs_cache_lookup vop_stdfdatasync_buf fifo_specops default_vnodeops vop_panic vop_null vop_ebadf vop_einval vop_eopnotsupp
 sys/kassert.h	panic
 sys/systm.h	wakeup
-sys/vnode.h	vput vrele vref vget vtruncbuf vrecycle vflush vaccess insmntque getnewvnode _vn_lock
+sys/vnode.h	vn_get_ino_t vunref vput vrele vref vget vtruncbuf vrecycle vflush vaccess insmntque getnewvnode _vn_lock
 sys/vnode.h	vnode_create_vobject vn_vget_ino vn_seqc_write_begin vn_seqc_write_end vn_rlimit_fsize
 sys/kassert.h	kassert_panic
 sys/event.h	knote
 sys/vnode.h	vn_printf vn_isdisk_error vn_fsync_buf vn_bmap_seekhole vn_set_state_validate assert_vop_elocked
 sys/vnode.h	vop_stdpathconf vop_stdfsync vfs_timestamp vfs_hash_cmp_t vfs_hash_get vfs_hash_insert vfs_hash_remove
 sys/vnode.h	cache_vop_vector_register cache_enter_time cache_vop_rmdir cache_vop_rename fifo_printinfo
-sys/mount.h	vfs_busy vfs_unbusy vfs_mountedfrom vfs_getopt vfs_flagopt vfs_filteropt
+sys/mount.h	__vfs_statfs vfs_ref vfs_rel vfs_busy vfs_unbusy vfs_mountedfrom vfs_getopt vfs_flagopt vfs_filteropt
 sys/priv.h	priv_check priv_check_cred
 sys/proc.h	securelevel_gt
 sys/signalvar.h	cursig
@@ -164,9 +167,31 @@ sys/ucred.h	groupmember
 sys/uio.h	uiomove
 sys/uuid.h	kern_uuidgen snprintf_uuid
 sys/namei.h	namei
+sys/lockmgr.h	lockinit lockdestroy lockstatus
 sys/buf.h	buf_domain_count
 vm/vm_extern.h	vnode_pager_setsize
 vm/vnode_pager.h	vnode_pager_generic_getpages
+EOF
+
+# Ranges of lines, copied with their conditionals: "header FIRST LAST" prints
+# from the first line starting with FIRST through the next line starting
+# with LAST ('@' stands for a blank, '^' for a tab).
+while read -r hdr first last; do
+	case "$hdr" in ""|\#*) continue ;; esac
+	first=$(echo "$first" | tr '@^' ' \t')
+	last=$(echo "$last" | tr '@^' ' \t')
+	awk -v f="$first" -v l="$last" '
+	    !p && index($0, f) == 1 { p = 1; print; next }
+	    p { print }
+	    p && index($0, l) == 1 { found = 1; exit }
+	    END { if (!found) exit 1 }' "$SYS/$hdr" ||
+	    { echo "h2u_genconsts.sh: range $first..$last not found in $hdr" >&2; exit 1; }
+done <<'EOF'
+sys/kassert.h	#ifdef^INVARIANTS^^/*@The@option	#endif^/*@INVARIANTS@*/
+sys/vnode.h	#define^VOPARG_OFFSETOF	#endif@/*@INVARIANTS@*/
+sys/vnode.h	/*@These@are@called@from@within@the@actual@VOPS.@*/	#define@VOP_LOCK(
+sys/inotify.h	#define^INOTIFY(vp,@ev)	}@while@(0)
+sys/tslog.h	#define@TS_ENTER	#endif
 EOF
 
 # Macros copied whole, continuation lines included: "header NAME...".  Only
@@ -183,6 +208,7 @@ while read -r hdr names; do
 		    { echo "h2u_genconsts.sh: macro $n not found in $hdr" >&2; exit 1; }
 	done
 done <<'EOF'
+sys/kassert.h	MPASS MPASS4
 sys/buf.h	bread bread_gb
 sys/vnode.h	vn_lock cache_enter vn_irflag_read VN_IS_DOOMED
 sys/event.h	KNOTE
@@ -205,29 +231,9 @@ while read -r hdr names; do
 		    { echo "h2u_genconsts.sh: inline $n not found in $hdr" >&2; exit 1; }
 	done
 done <<'EOF'
-sys/mount.h	VFS_VGET VFS_KNOTE_LOCKED
+sys/mount.h	VFS_MOUNT VFS_UNMOUNT VFS_ROOT VFS_STATFS VFS_SYNC VFS_VGET VFS_KNOTE_LOCKED
 sys/vnode.h	vn_set_state
 sys/dirent.h	dirent_terminate
-EOF
-
-# Ranges of lines, copied with their conditionals: "header FIRST LAST" prints
-# from the first line starting with FIRST through the next line starting
-# with LAST ('@' stands for a blank, '^' for a tab).
-while read -r hdr first last; do
-	case "$hdr" in ""|\#*) continue ;; esac
-	first=$(echo "$first" | tr '@^' ' \t')
-	last=$(echo "$last" | tr '@^' ' \t')
-	awk -v f="$first" -v l="$last" '
-	    !p && index($0, f) == 1 { p = 1; print; next }
-	    p { print }
-	    p && index($0, l) == 1 { found = 1; exit }
-	    END { if (!found) exit 1 }' "$SYS/$hdr" ||
-	    { echo "h2u_genconsts.sh: range $first..$last not found in $hdr" >&2; exit 1; }
-done <<'EOF'
-sys/kassert.h	#ifdef^INVARIANTS^^/*@The@option	#endif^/*@INVARIANTS@*/
-sys/vnode.h	#define^VOPARG_OFFSETOF	#endif@/*@INVARIANTS@*/
-sys/vnode.h	/*@These@are@called@from@within@the@actual@VOPS.@*/	#define@VOP_LOCK(
-sys/inotify.h	#define^INOTIFY(vp,@ev)	}@while@(0)
 EOF
 
 echo '#endif /* !_H2U_DECLS_H_ */'
