@@ -61,8 +61,12 @@ static int blkrefary_cmp(const void *b1, const void *b2);
 static void alloc_direct(hammer2_off_t *basep, hammer2_blockref_t *bref,
 				size_t bytes);
 
-static int
-get_hammer2_version(void)
+/*
+ * The highest version the running kernel supports: newfs_hammer2 formats
+ * for it.  makefs does not ask, its images do not depend on the host.
+ */
+int
+hammer2_mkfs_kernel_version(void)
 {
 	int version = HAMMER2_VOL_VERSION_DEFAULT;
 	size_t olen = sizeof(version);
@@ -95,7 +99,7 @@ hammer2_mkfs_init(hammer2_mkfs_options_t *opt)
 
 	memset(opt, 0, sizeof(*opt));
 
-	opt->Hammer2Version = get_hammer2_version();
+	opt->Hammer2Version = HAMMER2_VOL_VERSION_DEFAULT;
 	opt->Label[opt->NLabels++] = strdup("LOCAL");
 	opt->CompType = HAMMER2_COMP_DEFAULT; /* LZ4 */
 	opt->CheckType = HAMMER2_CHECK_DEFAULT; /* xxhash64 */

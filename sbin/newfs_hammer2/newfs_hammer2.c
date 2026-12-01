@@ -61,6 +61,7 @@ main(int ac, char **av)
 	 * Initialize option structure.
 	 */
 	hammer2_mkfs_init(&opt);
+	opt.Hammer2Version = hammer2_mkfs_kernel_version();
 
 	/*
 	 * Parse arguments.

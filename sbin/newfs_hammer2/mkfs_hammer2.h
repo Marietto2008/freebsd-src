@@ -72,6 +72,7 @@ typedef struct {
 } hammer2_mkfs_options_t;
 
 void hammer2_mkfs_init(hammer2_mkfs_options_t *opt);
+int hammer2_mkfs_kernel_version(void);
 void hammer2_mkfs_cleanup(hammer2_mkfs_options_t *opt);
 
 int64_t getsize(const char *str, int64_t minval, int64_t maxval, int pw);
