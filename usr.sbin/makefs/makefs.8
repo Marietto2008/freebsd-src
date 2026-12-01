@@ -277,6 +277,8 @@ BSD fast file system (default).
 ISO 9660 file system.
 .It Sy msdos
 FAT12, FAT16, or FAT32 file system.
+.It Sy hammer2
+HAMMER2 file system (amd64).
 .It Sy zfs
 ZFS pool containing one or more file systems.
 .El
@@ -501,6 +503,74 @@ Volume ID.
 .It Cm volume_label
 Volume Label.
 .El
+.Ss hammer2-specific options
+The image created by
+.Nm
+contains a HAMMER2 volume made as
+.Xr newfs_hammer2 8
+makes it, with the PFS
+.Dq LOCAL
+and one PFS holding the input directory tree.
+The tree is written by the
+.Xr hammer2 4
+code of the kernel, linked into
+.Nm .
+Without
+.Fl s ,
+the size of the image is computed from the data of the tree,
+holes excluded.
+.Pp
+The following options are available:
+.Bl -tag -width "check" -offset indent
+.It Sy label
+Name of the PFS that holds the tree.
+The default is
+.Dq ROOT ,
+the name
+.Xr hammer2 4
+expects for a root file system.
+.It Sy comp
+Compression of the files and directories of the tree, as for
+.Cm setcomp
+in
+.Xr hammer2 8 :
+.Dq none ,
+.Dq autozero ,
+.Dq lz4
+(the default)
+or
+.Dq zlib ,
+optionally followed by a colon and a level from 6 to 9.
+.It Sy check
+Check code of the blocks of the tree, as for
+.Cm setcheck
+in
+.Xr hammer2 8 :
+.Dq none ,
+.Dq disabled ,
+.Dq crc32 ,
+.Dq xxhash64
+(the default)
+or
+.Dq sha192 .
+.El
+.Pp
+File flags other than those HAMMER2 stores
+.Pq Cm schg , sappnd , sunlnk , uchg , uappnd , uunlnk , nodump
+are left out, with a warning.
+The identifiers of the volume and of its PFSes are random.
+With
+.Fl T ,
+the times of the inodes, change times included, are the given time.
+.Pp
+A HAMMER2 image goes into a GPT disk with the
+.Cm dragonfly-hammer2
+partition type of
+.Xr mkimg 1 :
+.Bd -literal -offset indent
+makefs -t hammer2 root.img /path/to/tree
+mkimg -s gpt -p efi:=esp.img -p dragonfly-hammer2:=root.img -o disk.img
+.Ed
 .Ss zfs-specific options
 The image created by
 .Nm
@@ -627,13 +697,17 @@ regardless of the value of the
 property.
 .El
 .Sh SEE ALSO
+.Xr mkimg 1 ,
+.Xr hammer2 4 ,
 .Xr mtree 5 ,
 .Xr rc.conf 5 ,
 .Xr zfsconcepts 7 ,
 .Xr zfsprops 7 ,
 .Xr zpoolprops 7 ,
+.Xr hammer2 8 ,
 .Xr mtree 8 ,
 .Xr newfs 8 ,
+.Xr newfs_hammer2 8 ,
 .Xr zpool-reguid 8
 .Sh HISTORY
 The

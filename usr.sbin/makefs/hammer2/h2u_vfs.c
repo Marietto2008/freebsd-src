@@ -995,6 +995,38 @@ vnode_pager_setsize(struct vnode *vp __unused, vm_ooffset_t nsize __unused)
 }
 
 /*
+ * mmap(2) and lseek(2) SEEK_DATA/SEEK_HOLE: makefs makes neither, and
+ * there are no pages to get.
+ */
+int
+vnode_pager_generic_getpages(struct vnode *vp, vm_page_t *m __unused,
+    int count __unused, int *rbehind __unused, int *rahead __unused,
+    vop_getpages_iodone_t iodone __unused, void *arg __unused)
+{
+
+	panic("%s: no pages in makefs (vnode %p)", __func__, vp);
+}
+
+int
+vfs_bio_getpages(struct vnode *vp, struct vm_page **ma __unused,
+    int count __unused, int *rbehind __unused, int *rahead __unused,
+    vbg_get_lblkno_t get_lblkno __unused,
+    vbg_get_blksize_t get_blksize __unused)
+{
+
+	panic("%s: no pages in makefs (vnode %p)", __func__, vp);
+}
+
+int
+vn_bmap_seekhole(struct vnode *vp, u_long cmd, off_t *off __unused,
+    struct ucred *cred __unused)
+{
+
+	panic("%s: makefs seeks no holes (vnode %p, cmd %#lx)", __func__, vp,
+	    cmd);
+}
+
+/*
  * The image as a disk device: a cdev over a GEOM provider,
  * and its vnode, which namei(9) returns for the path of the image.
  */

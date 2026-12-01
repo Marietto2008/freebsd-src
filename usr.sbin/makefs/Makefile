@@ -44,6 +44,12 @@ SRCS+=	pack_dev.c
 CFLAGS+=	-I${SRCTOP}/lib/libnetbsd
 LIBADD=		netbsd util sbuf
 
+# hammer2 runs the kernel's file system code, with the system's headers:
+# not when makefs is a bootstrap tool on another system
+.if ${MK_HAMMER2} != "no" && ${.MAKE.OS} == "FreeBSD"
+.include "${SRCDIR}/hammer2/Makefile.inc"
+.endif
+
 HAS_TESTS=
 SUBDIR.${MK_TESTS}+= tests
 
