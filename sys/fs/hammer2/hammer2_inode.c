@@ -848,6 +848,7 @@ hammer2_inode_create_pfs(hammer2_pfs_t *spmp, const char *name, size_t name_len,
 	hammer2_inode_t *pip, *nip;
 	hammer2_tid_t pip_inum;
 	hammer2_key_t lhc, lhcbase;
+	uint64_t ctime;
 	uint8_t pip_comp_algo, pip_check_algo;
 	int error;
 
@@ -907,7 +908,9 @@ hammer2_inode_create_pfs(hammer2_pfs_t *spmp, const char *name, size_t name_len,
 	xop->meta.comp_algo = pip_comp_algo;
 	xop->meta.check_algo = pip_check_algo;
 	xop->meta.version = HAMMER2_INODE_VERSION_ONE;
-	hammer2_update_time(&xop->meta.ctime);
+	/* meta is __packed: no uint64_t pointer to its fields */
+	hammer2_update_time(&ctime);
+	xop->meta.ctime = ctime;
 	xop->meta.mtime = xop->meta.ctime;
 	xop->meta.atime = xop->meta.ctime;
 	xop->meta.btime = xop->meta.ctime;
@@ -979,6 +982,7 @@ hammer2_inode_create_normal(hammer2_inode_t *pip, struct vattr *vap,
 	hammer2_tid_t pip_inum;
 	struct uuid pip_uid, pip_gid;
 	uint32_t pip_mode;
+	uint64_t ctime;
 	uint8_t pip_comp_algo, pip_check_algo;
 	uid_t xuid;
 	int error;
@@ -1022,7 +1026,9 @@ hammer2_inode_create_normal(hammer2_inode_t *pip, struct vattr *vap,
 	nip->meta.comp_algo = pip_comp_algo;
 	nip->meta.check_algo = pip_check_algo;
 	nip->meta.version = HAMMER2_INODE_VERSION_ONE;
-	hammer2_update_time(&nip->meta.ctime);
+	/* meta is __packed: no uint64_t pointer to its fields */
+	hammer2_update_time(&ctime);
+	nip->meta.ctime = ctime;
 	nip->meta.mtime = nip->meta.ctime;
 	nip->meta.atime = nip->meta.ctime;
 	nip->meta.btime = nip->meta.ctime;

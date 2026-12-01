@@ -327,13 +327,14 @@ hammer2_freemap_try_alloc(hammer2_chain_t **parentp, hammer2_blockref_t *bref,
 			/*
 			 * Calculate bmap pointer from thart starting index
 			 * forwards.
-			 * NOTE: bmap pointer is invalid if n >= FREEMAP_COUNT.
+			 * NOTE: no bmap pointer if n >= FREEMAP_COUNT: even
+			 * computing one past the array is undefined.
 			 */
 			n = start + count;
-			bmap = &chain->data->bmdata[n];
+			bmap = NULL;
 			if (n >= HAMMER2_FREEMAP_COUNT)
 				availchk = 0;
-			else if (bmap->avail)
+			else if ((bmap = &chain->data->bmdata[n])->avail)
 				availchk = 1;
 			else if (radix < HAMMER2_FREEMAP_BLOCK_RADIX &&
 			    (bmap->linear & HAMMER2_FREEMAP_BLOCK_MASK))
@@ -365,13 +366,14 @@ hammer2_freemap_try_alloc(hammer2_chain_t **parentp, hammer2_blockref_t *bref,
 			 * Must recalculate after potentially having called
 			 * hammer2_bmap_alloc() above in case chain was
 			 * reallocated.
-			 * NOTE: bmap pointer is invalid if n < 0.
+			 * NOTE: no bmap pointer if n < 0: even computing one
+			 * before the array is undefined.
 			 */
 			n = start - count;
-			bmap = &chain->data->bmdata[n];
+			bmap = NULL;
 			if (n < 0)
 				availchk = 0;
-			else if (bmap->avail)
+			else if ((bmap = &chain->data->bmdata[n])->avail)
 				availchk = 1;
 			else if (radix < HAMMER2_FREEMAP_BLOCK_RADIX &&
 			    (bmap->linear & HAMMER2_FREEMAP_BLOCK_MASK))
