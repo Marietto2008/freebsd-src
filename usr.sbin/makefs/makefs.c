@@ -75,6 +75,9 @@ static fstype_t fstypes[] = {
 	ENTRY(cd9660),
 	ENTRY(ffs),
 	ENTRY(msdos),
+#ifdef HAVE_HAMMER2
+	ENTRY(hammer2),
+#endif
 #ifdef HAVE_ZFS
 	ENTRY(zfs),
 #endif

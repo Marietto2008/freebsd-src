@@ -770,6 +770,32 @@ vflush(struct mount *mp, int rootrefs, int flags, struct thread *td __unused)
 }
 
 /*
+ * The vnodes no one uses go back to their file system, as vnlru does when
+ * the kernel has too many: makefs calls this where it holds no vnode lock.
+ * Returns the number of vnodes left with the mount.
+ */
+int
+h2u_vnlru(struct mount *mp, int keep)
+{
+	struct vnode *vp, *nvp;
+
+	TAILQ_FOREACH_SAFE(vp, &mp->mnt_nvnodelist, v_nmntvnodes, nvp) {
+		if (mp->mnt_nvnodelistsize <= keep)
+			break;
+		if (vp->v_usecount > 0 || (vp->v_vflag & VV_ROOT) != 0)
+			continue;
+		vp->v_holdcnt++;
+		if (vn_lock(vp, LK_EXCLUSIVE | LK_NOWAIT) != 0)
+			panic("h2u_vnlru: vnode %p locked by makefs", vp);
+		if (vp->v_usecount == 0)
+			vgonel(vp);
+		VOP_UNLOCK(vp);
+		vdrop(vp);
+	}
+	return (mp->mnt_nvnodelistsize);
+}
+
+/*
  * vfs_hash(9), as sys/kern/vfs_hash.c, with one list per hash value
  * modulo the table size.
  */
@@ -901,12 +927,30 @@ vfs_mountedfrom(struct mount *mp, const char *from)
 	    sizeof(mp->mnt_stat.f_mntfromname));
 }
 
-/* vfs_timestamp(9) at the default precision, TSP_USEC. */
+/*
+ * vfs_timestamp(9) at the default precision, TSP_USEC; or the fixed time
+ * of makefs -T, for images that do not depend on when they were made.
+ */
+static struct timespec h2u_fixed_time;
+static bool h2u_time_fixed;
+
+void
+h2u_set_timestamp(const struct timespec *ts)
+{
+
+	h2u_fixed_time = *ts;
+	h2u_time_fixed = true;
+}
+
 void
 vfs_timestamp(struct timespec *tsp)
 {
 	struct timeval tv;
 
+	if (h2u_time_fixed) {
+		*tsp = h2u_fixed_time;
+		return;
+	}
 	gettimeofday(&tv, NULL);
 	TIMEVAL_TO_TIMESPEC(&tv, tsp);
 }

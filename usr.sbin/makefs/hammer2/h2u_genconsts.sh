@@ -152,7 +152,7 @@ sys/buf.h	buf_dirty_count_severe runningbufwakeup vfs_bio_getpages
 sys/vnode.h	desiredvnodes vfs_cache_lookup vop_stdfdatasync_buf fifo_specops default_vnodeops vop_panic vop_null vop_ebadf vop_einval vop_eopnotsupp
 sys/kassert.h	panic
 sys/systm.h	wakeup
-sys/vnode.h	vn_get_ino_t vunref vput vrele vref vget vtruncbuf vrecycle vflush vaccess insmntque getnewvnode _vn_lock
+sys/vnode.h	vattr_null vn_get_ino_t vunref vput vrele vref vget vtruncbuf vrecycle vflush vaccess insmntque getnewvnode _vn_lock
 sys/vnode.h	vnode_create_vobject vn_vget_ino vn_seqc_write_begin vn_seqc_write_end vn_rlimit_fsize
 sys/kassert.h	kassert_panic
 sys/event.h	knote
@@ -210,7 +210,7 @@ while read -r hdr names; do
 done <<'EOF'
 sys/kassert.h	MPASS MPASS4
 sys/buf.h	bread bread_gb
-sys/vnode.h	vn_lock cache_enter vn_irflag_read VN_IS_DOOMED
+sys/vnode.h	VATTR_NULL vn_lock cache_enter vn_irflag_read VN_IS_DOOMED
 sys/event.h	KNOTE
 sys/mount.h	MNT_ILOCK MNT_IUNLOCK
 sys/proc.h	PROC_LOCK PROC_UNLOCK

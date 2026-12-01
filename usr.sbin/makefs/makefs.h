@@ -202,6 +202,9 @@ void		fs ## _makefs(const char *, const char *, fsnode *, fsinfo_t *)
 DECLARE_FUN(cd9660);
 DECLARE_FUN(ffs);
 DECLARE_FUN(msdos);
+#ifdef HAVE_HAMMER2
+DECLARE_FUN(hammer2);
+#endif
 #ifdef HAVE_ZFS
 DECLARE_FUN(zfs);
 #endif

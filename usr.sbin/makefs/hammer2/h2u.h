@@ -39,6 +39,8 @@ struct vnode *h2u_dev_create(const char *, int, off_t, u_int);
 int	h2u_mount(struct vfsops *, const char *, const char *, const char *,
 	    uint64_t, struct mount **);
 int	h2u_unmount(struct mount *, int);
+int	h2u_vnlru(struct mount *, int);
+void	h2u_set_timestamp(const struct timespec *);
 /* the branch of _vn_lock() (copied) for VI_DELAYED_SETSIZE */
 int	vn_lock_delayed_setsize(struct vnode *, int, const char *, int);
 /* defined in the generated vnode_if.c, called by a SYSINIT in the kernel */

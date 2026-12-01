@@ -47,7 +47,7 @@ while read -r file names; do
 		    { echo "h2u_genfuncs.sh: $n not found in $file" >&2; exit 1; }
 	done
 done <<'EOF'
-kern/vfs_subr.c		vaccess vn_set_state_validate
+kern/vfs_subr.c		vattr_null vaccess vn_set_state_validate
 kern/vfs_mount.c	__vfs_statfs global_opts vfs_getopt vfs_flagopt vfs_filteropt
 kern/vfs_default.c	vop_panic vop_eopnotsupp vop_ebadf vop_einval vop_null vop_stdpathconf
 kern/vfs_vnops.c	_vn_lock_fallback _vn_lock vn_get_ino_alloc_vget vn_vget_ino_gen vn_vget_ino

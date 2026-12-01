@@ -70,6 +70,9 @@
 #include <vm/vm.h>
 
 /* named first in the kernel prototypes below: declared here at file scope */
+/* makefs' ffs.c has its own panic(): hammer2's is h2u's */
+#define	panic		h2u_panic
+
 /* the one thread; the generated headers below already name it */
 struct thread;
 extern struct thread *h2u_curthread;
