@@ -31,6 +31,10 @@ options	VERBOSE_SYSINIT=0
 options	MALLOC_DEBUG_MAXZONES=8
 options	WITNESS_SKIPSPIN
 options	WITNESS
+# claude 03/12/2026: one lock_list_entry per live thread that ever took a sleep lock (the head is kept
+# until the thread exits); this host runs ~2200 threads (kernel ~1000, zfskern ~325): the default 2048
+# ran out at every graphical login and switched WITNESS off for good (debug.witness.watch -1).
+options	WITNESS_LOCK_CHILDCOUNT=8192
 options	QUEUE_MACRO_DEBUG_TRASH
 options	INVARIANT_SUPPORT
 options	INVARIANTS
