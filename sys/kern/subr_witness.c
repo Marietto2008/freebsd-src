@@ -2579,6 +2579,88 @@ witness_free(struct witness *w)
 	w_free_cnt++;
 }
 
+/*
+ * Diagnostic (claude, 02/12/2026): when the lock list entries run out, say
+ * who holds them.  Called with w_mtx held and the free list empty, so every
+ * entry of w_locklistdata[] is on some thread's or CPU's list, and none of
+ * the locks listed can be destroyed while w_mtx is held.  The held lock
+ * instances are counted per witness (lock type), with the file and line of
+ * one acquisition each; printed after w_mtx is dropped.
+ */
+#define	WEX_KEYS	24
+static struct {
+	struct witness	*w;
+	const char	*file;
+	int		line;
+	u_int		count;
+} wex_keys[WEX_KEYS];
+static u_int wex_total, wex_other, wex_nowitness;
+
+static void
+witness_exhausted_scan(void)
+{
+	struct lock_list_entry *lle;
+	struct lock_instance *li;
+	struct witness *w;
+	int i, j, k;
+
+	mtx_assert(&w_mtx, MA_OWNED);
+	bzero(wex_keys, sizeof(wex_keys));
+	wex_total = wex_other = wex_nowitness = 0;
+	for (i = 0; i < WITNESS_LOCK_CHILDCOUNT; i++) {
+		lle = &w_locklistdata[i];
+		for (j = 0; j < (int)lle->ll_count && j < LOCK_NCHILDREN; j++) {
+			li = &lle->ll_children[j];
+			wex_total++;
+			if (li->li_lock == NULL ||
+			    (w = li->li_lock->lo_witness) == NULL) {
+				wex_nowitness++;
+				continue;
+			}
+			for (k = 0; k < WEX_KEYS; k++) {
+				if (wex_keys[k].w == w || wex_keys[k].w == NULL)
+					break;
+			}
+			if (k == WEX_KEYS) {
+				wex_other++;
+				continue;
+			}
+			if (wex_keys[k].w == NULL) {
+				wex_keys[k].w = w;
+				wex_keys[k].file = li->li_file;
+				wex_keys[k].line = li->li_line;
+			}
+			wex_keys[k].count++;
+		}
+	}
+}
+
+static void
+witness_exhausted_print(void)
+{
+	struct lock_list_entry *lle;
+	struct thread *td;
+	u_int mine;
+	int k;
+
+	td = curthread;
+	mine = 0;
+	for (lle = td->td_sleeplocks; lle != NULL; lle = lle->ll_next)
+		mine += lle->ll_count;
+	printf("witness exhausted: %u lock instances held in %d entries; "
+	    "thread %d (%s, pid %d) holds %u sleep locks\n", wex_total,
+	    WITNESS_LOCK_CHILDCOUNT, td->td_tid, td->td_name,
+	    td->td_proc->p_pid, mine);
+	for (k = 0; k < WEX_KEYS && wex_keys[k].w != NULL; k++)
+		printf("witness exhausted: %6u x \"%s\" (e.g. %s:%d)\n",
+		    wex_keys[k].count, wex_keys[k].w->w_name,
+		    wex_keys[k].file != NULL ? wex_keys[k].file : "?",
+		    wex_keys[k].line);
+	if (wex_other != 0 || wex_nowitness != 0)
+		printf("witness exhausted: %u of other types, %u without "
+		    "a witness\n", wex_other, wex_nowitness);
+}
+
 static struct lock_list_entry *
 witness_lock_list_get(void)
 {
@@ -2590,8 +2672,10 @@ witness_lock_list_get(void)
 	lle = w_lock_list_free;
 	if (lle == NULL) {
 		witness_watch = -1;
+		witness_exhausted_scan();
 		mtx_unlock_spin(&w_mtx);
 		printf("%s: witness exhausted\n", __func__);
+		witness_exhausted_print();
 		return (NULL);
 	}
 	w_lock_list_free = lle->ll_next;
