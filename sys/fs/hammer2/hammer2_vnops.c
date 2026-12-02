@@ -1972,10 +1972,18 @@ hammer2_rename(struct vop_rename_args *ap)
 	int error, update_fdip = 0, update_tdip = 0, doingdirectory = 0;
 	bool want_seqc_end = false;
 
-	KKASSERT(fdvp == tdvp || VOP_ISLOCKED(fdvp) == 0);
-	KKASSERT(VOP_ISLOCKED(fvp) == 0);
-	KKASSERT(VOP_ISLOCKED(tdvp) == LK_EXCLUSIVE);
-	KKASSERT(tvp == NULL || VOP_ISLOCKED(tvp) == LK_EXCLUSIVE);
+	/*
+	 * fdvp and fvp come unlocked by THIS thread, but another thread may
+	 * hold them (VOP_ISLOCKED() is then LK_EXCLOTHER or LK_SHARED): an
+	 * execve() of fvp keeps it locked while it maps the image.  Assert
+	 * only what the caller guarantees, as ASSERT_VOP_UNLOCKED() does.
+	 */
+	if (fdvp != tdvp)
+		ASSERT_VOP_UNLOCKED(fdvp, "hammer2_rename: fdvp");
+	ASSERT_VOP_UNLOCKED(fvp, "hammer2_rename: fvp");
+	ASSERT_VOP_ELOCKED(tdvp, "hammer2_rename: tdvp");
+	if (tvp != NULL)
+		ASSERT_VOP_ELOCKED(tvp, "hammer2_rename: tvp");
 	KKASSERT(fvp != tvp);
 	KKASSERT(tdvp != tvp); /* really ? */
 
