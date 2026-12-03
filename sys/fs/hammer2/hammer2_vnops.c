@@ -673,6 +673,7 @@ hammer2_readdir(struct vop_readdir_args *ap)
 	hammer2_tid_t inum;
 	off_t saveoff = uio->uio_offset;
 	off_t *cookies;
+	ssize_t startresid = uio->uio_resid;
 	int ncookies, r, dtype;
 	int cookie_index = 0, eofflag = 0, error = 0;
 	uint16_t namlen;
@@ -795,6 +796,14 @@ hammer2_readdir(struct vop_readdir_args *ap)
 	}
 done:
 	hammer2_inode_unlock(ip);
+
+	/*
+	 * Nothing fit in the buffer and the end was not reached: EINVAL, as
+	 * tmpfs does.  An empty successful read means end of directory to
+	 * userland, and INVARIANTS kernels assert that it sets the eofflag.
+	 */
+	if (error == 0 && eofflag == 0 && uio->uio_resid == startresid)
+		error = EINVAL;
 
 	if (ap->a_eofflag)
 		*ap->a_eofflag = eofflag;
@@ -1987,6 +1996,17 @@ hammer2_rename(struct vop_rename_args *ap)
 	KKASSERT(fvp != tvp);
 	KKASSERT(tdvp != tvp); /* really ? */
 
+	/*
+	 * renameat2(2) passes its AT_RENAME_* flags down.  Only
+	 * AT_RENAME_NOREPLACE is implemented, as in UFS: refuse the others
+	 * (AT_RENAME_EXCHANGE) instead of doing a plain rename, which would
+	 * replace the target.
+	 */
+	if ((ap->a_flags & ~AT_RENAME_NOREPLACE) != 0) {
+		error = EOPNOTSUPP;
+		goto abortit;
+	}
+
 	/* Check for cross-device rename. */
 	if ((fvp->v_mount != tdvp->v_mount) ||
 	    (tvp && (fvp->v_mount != tvp->v_mount))) {
@@ -2166,6 +2186,16 @@ relock:
 	KKASSERT(tdip == VTOI(tdvp));
 	fip = VTOI(fvp);
 	tip = tvp ? VTOI(tvp) : NULL;
+
+	/*
+	 * kern_renameat() refuses AT_RENAME_NOREPLACE when the target
+	 * exists, but the locks were dropped above and the target may have
+	 * been created since.
+	 */
+	if (tvp != NULL && (ap->a_flags & AT_RENAME_NOREPLACE) != 0) {
+		error = EEXIST;
+		goto unlockout;
+	}
 
 	if (tip && ((tip->meta.uflags & (NOUNLINK | IMMUTABLE | APPEND)) ||
 	    (tdip->meta.uflags & APPEND))) {
