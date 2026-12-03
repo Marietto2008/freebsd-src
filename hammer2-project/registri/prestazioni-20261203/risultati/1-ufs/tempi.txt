@@ -1,0 +1,11 @@
+fs /dev/vtbd2p1 on /mnt/prova (ufs, local, noatime, soft-updates)
+p7-crea 72.61 1377
+p7-stat 0.60 166412
+p7-elenca 0.49 207116
+p7-leggi 29.86 3349
+p7-cancella 0.56 177840
+p8-estrai 169.37 occupati_KiB 2033936 tar_KiB 1342448
+p8-find 17.94 voci   248599
+p8-rilettura 91.87
+p8-snapshot 0.10
+fine

@@ -1,0 +1,9 @@
+#
+# HAMMER2-NODEBUG -- come HAMMER2 ma da GENERIC-NODEBUG (niente INVARIANTS, WITNESS, ...): per il confronto delle
+# prestazioni con UFS e ZFS, dove le opzioni di debug falserebbero le misure. I moduli (zfs.ko compreso) vanno
+# costruiti con questa stessa configurazione.   [claude 03/12/2026]
+#
+include		GENERIC-NODEBUG
+ident		HAMMER2-NODEBUG
+
+options 	HAMMER2

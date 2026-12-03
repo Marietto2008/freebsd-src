@@ -1,0 +1,2 @@
+2026-12-03 20:16:36 kill -STOP 80748 (find di periodic security 110.neggrpperm) per le prove di prestazioni: RIPRENDERE con sudo -n kill -CONT 80748
+2026-12-03 21:42:05 kill -CONT 80748: find ripreso

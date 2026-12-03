@@ -1,0 +1,11 @@
+fs prova on /mnt/prova (zfs, local, noatime, nfsv4acls)
+p7-crea 2.38 41983
+p7-stat 1.81 55361
+p7-elenca 0.95 107870
+p7-leggi 34.76 2877
+p7-cancella 1.35 73822
+p8-estrai 23.77 occupati_KiB 360634 tar_KiB 1342448
+p8-find 8.82 voci   248599
+p8-rilettura 84.95
+p8-snapshot 0.02
+fine

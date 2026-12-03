@@ -1,0 +1,11 @@
+fs /dev/vtbd1p1@DATA on /mnt/prova (hammer2, local, noatime)
+p7-crea 9.20 10871
+p7-stat 1.16 85985
+p7-elenca 0.98 103976
+p7-leggi 3.05 32739
+p7-cancella 2.87 34823
+p8-estrai 25.65 occupati_KiB 1479424 tar_KiB 1342448
+p8-find 4.47 voci   248599
+p8-rilettura 22.10
+p8-snapshot 0.01
+fine

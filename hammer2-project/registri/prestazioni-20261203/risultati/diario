@@ -1,0 +1,110 @@
+2026-12-03 20:16:43 inizio, FreeBSD 16.0-CURRENT #0 hammer2-root-5e24683a0161:
+2026-12-03 20:16:43 giro 1 h2
+h2 giro 1: fs /dev/vtbd1p1@DATA on /mnt/prova (hammer2, local, noatime)
+h2 giro 1: p7-crea 9.66 10353
+h2 giro 1: p7-stat 1.54 65136
+h2 giro 1: p7-elenca 0.89 114658
+h2 giro 1: p7-leggi 3.00 33389
+h2 giro 1: p7-cancella 4.91 20353
+h2 giro 1: p8-estrai 36.70 occupati_KiB 1525120 tar_KiB 1342448
+h2 giro 1: p8-find 4.18 voci   248599
+h2 giro 1: p8-rilettura 21.59
+h2 giro 1: p8-snapshot 0.01
+h2 giro 1: fine
+2026-12-03 20:23:29 giro 1 ufs
+ufs giro 1: fs /dev/vtbd2p1 on /mnt/prova (ufs, local, noatime, soft-updates)
+ufs giro 1: p7-crea 72.61 1377
+ufs giro 1: p7-stat 0.60 166412
+ufs giro 1: p7-elenca 0.49 207116
+ufs giro 1: p7-leggi 29.86 3349
+ufs giro 1: p7-cancella 0.56 177840
+ufs giro 1: p8-estrai 169.37 occupati_KiB 2033936 tar_KiB 1342448
+ufs giro 1: p8-find 17.94 voci   248599
+ufs giro 1: p8-rilettura 91.87
+ufs giro 1: p8-snapshot 0.10
+ufs giro 1: fine
+2026-12-03 20:35:32 giro 1 zfs
+zfs giro 1: fs prova on /mnt/prova (zfs, local, noatime, nfsv4acls)
+zfs giro 1: p7-crea 2.38 41983
+zfs giro 1: p7-stat 1.81 55361
+zfs giro 1: p7-elenca 0.95 107870
+zfs giro 1: p7-leggi 34.76 2877
+zfs giro 1: p7-cancella 1.35 73822
+zfs giro 1: p8-estrai 23.77 occupati_KiB 360634 tar_KiB 1342448
+zfs giro 1: p8-find 8.82 voci   248599
+zfs giro 1: p8-rilettura 84.95
+zfs giro 1: p8-snapshot 0.02
+zfs giro 1: fine
+2026-12-03 20:43:51 giro 2 ufs
+ufs giro 2: fs /dev/vtbd2p1 on /mnt/prova (ufs, local, noatime, soft-updates)
+ufs giro 2: p7-crea 84.56 1183
+ufs giro 2: p7-stat 0.64 157009
+ufs giro 2: p7-elenca 0.50 203385
+ufs giro 2: p7-leggi 32.39 3087
+ufs giro 2: p7-cancella 0.53 189527
+ufs giro 2: p8-estrai 187.63 occupati_KiB 2033940 tar_KiB 1342448
+ufs giro 2: p8-find 19.04 voci   248599
+ufs giro 2: p8-rilettura 95.02
+ufs giro 2: p8-snapshot 0.62
+ufs giro 2: fine
+2026-12-03 20:56:56 giro 2 zfs
+zfs giro 2: fs prova on /mnt/prova (zfs, local, noatime, nfsv4acls)
+zfs giro 2: p7-crea 1.85 54011
+zfs giro 2: p7-stat 1.85 54005
+zfs giro 2: p7-elenca 0.96 106478
+zfs giro 2: p7-leggi 34.74 2879
+zfs giro 2: p7-cancella 1.37 72959
+zfs giro 2: p8-estrai 45.10 occupati_KiB 348520 tar_KiB 1342448
+zfs giro 2: p8-find 9.16 voci   248599
+zfs giro 2: p8-rilettura 84.05
+zfs giro 2: p8-snapshot 0.03
+zfs giro 2: fine
+2026-12-03 21:06:05 giro 2 h2
+h2 giro 2: fs /dev/vtbd1p1@DATA on /mnt/prova (hammer2, local, noatime)
+h2 giro 2: p7-crea 9.20 10871
+h2 giro 2: p7-stat 1.16 85985
+h2 giro 2: p7-elenca 0.98 103976
+h2 giro 2: p7-leggi 3.05 32739
+h2 giro 2: p7-cancella 2.87 34823
+h2 giro 2: p8-estrai 25.65 occupati_KiB 1479424 tar_KiB 1342448
+h2 giro 2: p8-find 4.47 voci   248599
+h2 giro 2: p8-rilettura 22.10
+h2 giro 2: p8-snapshot 0.01
+h2 giro 2: fine
+2026-12-03 21:12:08 giro 3 zfs
+zfs giro 3: fs prova on /mnt/prova (zfs, local, noatime, nfsv4acls)
+zfs giro 3: p7-crea 13.46 7427
+zfs giro 3: p7-stat 1.89 52983
+zfs giro 3: p7-elenca 1.02 100322
+zfs giro 3: p7-leggi 35.36 2828
+zfs giro 3: p7-cancella 2.03 49145
+zfs giro 3: p8-estrai 28.08 occupati_KiB 264284 tar_KiB 1342448
+zfs giro 3: p8-find 9.95 voci   248599
+zfs giro 3: p8-rilettura 90.15
+zfs giro 3: p8-snapshot 0.03
+zfs giro 3: fine
+2026-12-03 21:21:26 giro 3 h2
+h2 giro 3: fs /dev/vtbd1p1@DATA on /mnt/prova (hammer2, local, noatime)
+h2 giro 3: p7-crea 9.89 10115
+h2 giro 3: p7-stat 1.31 76065
+h2 giro 3: p7-elenca 0.96 106157
+h2 giro 3: p7-leggi 3.07 32571
+h2 giro 3: p7-cancella 4.95 20184
+h2 giro 3: p8-estrai 40.02 occupati_KiB 1547520 tar_KiB 1342448
+h2 giro 3: p8-find 3.93 voci   248599
+h2 giro 3: p8-rilettura 22.18
+h2 giro 3: p8-snapshot 0.02
+h2 giro 3: fine
+2026-12-03 21:28:03 giro 3 ufs
+ufs giro 3: fs /dev/vtbd2p1 on /mnt/prova (ufs, local, noatime, soft-updates)
+ufs giro 3: p7-crea 75.93 1317
+ufs giro 3: p7-stat 0.79 126032
+ufs giro 3: p7-elenca 0.58 176856
+ufs giro 3: p7-leggi 30.70 3258
+ufs giro 3: p7-cancella 0.68 146143
+ufs giro 3: p8-estrai 202.58 occupati_KiB 2033936 tar_KiB 1342448
+ufs giro 3: p8-find 18.91 voci   248599
+ufs giro 3: p8-rilettura 94.68
+ufs giro 3: p8-snapshot 0.10
+ufs giro 3: fine
+2026-12-03 21:41:10 fine

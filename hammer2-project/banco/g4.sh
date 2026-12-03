@@ -8,7 +8,8 @@
 #   sh g4.sh spegni | uccidi | stato
 # Variabili: CPU (4), MEM (4G), RETE (si'; RETE=no = niente virtio-net, quindi nessun conflitto sulla tap16),
 # VNC (porta del framebuffer, solo su localhost; default 5926: visore «vncviewer localhost:26»),
-# DISCO2 (un secondo disco virtio-blk, vtbd1 nella VM; P6 tappa 3: l'immagine scritta da makefs/h2u).
+# DISCO2 (un secondo disco virtio-blk, vtbd1 nella VM; P6 tappa 3: l'immagine scritta da makefs/h2u),
+# DISCO3/DISCO4 (vtbd2/vtbd3), NOCACHE=1 (dischi aggiuntivi con O_DIRECT sull'host).
 set -eu
 H=/mnt/linuxulator2/vm/hammer2
 NOME=h2uefi
@@ -46,8 +47,16 @@ NET="-s 4,virtio-net,$TAP,mac=$MAC"
 D2=""
 if [ -n "${DISCO2:-}" ]; then
 	[ -f "$DISCO2" ] || { echo "manca $DISCO2"; exit 1; }
-	D2="-s 5,virtio-blk,$DISCO2"
+	D2="-s 5,virtio-blk,$DISCO2${NOCACHE:+,nocache}"
 fi
+# DISCO3, DISCO4: altri due dischi (vtbd2, vtbd3) per il confronto delle prestazioni; NOCACHE=1 li apre tutti
+# (DISCO2 compreso) con O_DIRECT, senza la cache dell'host.   [claude 03/12/2026]
+for n in 3 4; do
+	eval "d=\${DISCO$n:-}"
+	[ -n "$d" ] || continue
+	[ -f "$d" ] || { echo "manca $d"; exit 1; }
+	D2="$D2 -s $((n + 3)),virtio-blk,$d${NOCACHE:+,nocache}"
+done
 if [ "${RETE:-si}" = no ]; then
 	NET=""
 else
