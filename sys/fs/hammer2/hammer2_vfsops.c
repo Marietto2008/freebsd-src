@@ -1817,9 +1817,23 @@ restart:
 		 * dependencies may build up, so we definitely need to move
 		 * the whole SIDEQ back to SYNCQ when we restart.
 		 */
-		vp = ip->vp; /* NULL after vflush() */
+		/*
+		 * FreeBSD's vget() needs a vnode its caller keeps alive.
+		 * hammer2_reclaim() clears ip->vp under the inode lock and
+		 * the vnode can be freed as soon as it returns, so read
+		 * ip->vp and hold the vnode under that lock.  Found by V4:
+		 * "vhold: wrong hold count" (VHOLD_NO_SMR) from an fsync
+		 * while vnlru recycled vnodes.
+		 */
+		hammer2_mtx_sh(&ip->lock);
+		vp = ip->vp; /* NULL after vflush() or reclaim */
+		if (vp)
+			vhold(vp);
+		hammer2_mtx_unlock(&ip->lock);
 		if (vp) {
-			if (vget(vp, LK_EXCLUSIVE|LK_NOWAIT/*|LK_INTERLOCK*/)) {
+			error = vget(vp, LK_EXCLUSIVE|LK_NOWAIT);
+			vdrop(vp);
+			if (error) {
 				/*
 				 * Failed to get the vnode, requeue the inode
 				 * (PASS2 is already set so it will be found
