@@ -538,11 +538,15 @@ This variable applies to the underlying media device, not to logical
 file writes, so it should not interfere with temporary file optimization.
 Generally speaking you want this enabled to generate smoothly pipelined
 writes to the media.
-.It Va vfs.hammer2.bulkfree_tps "(default 5000)"
-Set bulkfree's maximum scan rate.
-This is primarily intended to limit
-I/O utilization on SSDs and CPU utilization when the meta-data is mostly
-cached in memory.
+.It Va vfs.hammer2.bulkfree_tps "(default 100000)"
+Set bulkfree's maximum scan rate, in inodes and indirect blocks per second;
+data blocks and directory entries are not counted.
+A pass takes at least the number of inodes and indirect blocks divided by
+this value: with 5000, the previous default, a million files took about
+215 seconds, of which about 10 were work.
+Lower it to limit I/O utilization on slow media and CPU utilization when
+the meta-data is mostly cached in memory.
+It is also a loader tunable.
 .El
 .Sh EXIT STATUS
 .Ex -std

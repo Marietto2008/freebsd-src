@@ -81,7 +81,13 @@ int hammer2_count_scan_advanced;
 int hammer2_count_dio_pinned_writes;
 int hammer2_count_dio_allocated;
 int hammer2_dio_limit = 256;
-int hammer2_bulkfree_tps = 5000;
+/*
+ * Non-leaf blockrefs (inodes, indirect blocks) bulkfree scans per second.
+ * 5000 made a pass over a million files take ~215 s for ~10 s of work
+ * (V8, 2026-12-03); at 100000 the pass took ~10 s with no measurable
+ * effect on stat/read/create+fsync latency.
+ */
+int hammer2_bulkfree_tps = 100000;
 int hammer2_limit_scan_depth;
 int hammer2_limit_saved_chains;
 int hammer2_always_compress;
@@ -118,7 +124,7 @@ SYSCTL_INT(_vfs_hammer2, OID_AUTO, dio_allocated, CTLFLAG_RD,
     &hammer2_count_dio_allocated, 0, "Number of dio allocated");
 SYSCTL_INT(_vfs_hammer2, OID_AUTO, dio_limit, CTLFLAG_RW,
     &hammer2_dio_limit, 0, "Number of dio to keep for reuse");
-SYSCTL_INT(_vfs_hammer2, OID_AUTO, bulkfree_tps, CTLFLAG_RW,
+SYSCTL_INT(_vfs_hammer2, OID_AUTO, bulkfree_tps, CTLFLAG_RWTUN,
     &hammer2_bulkfree_tps, 0, "Bulkfree maximum scan rate");
 SYSCTL_INT(_vfs_hammer2, OID_AUTO, limit_scan_depth, CTLFLAG_RW,
     &hammer2_limit_scan_depth, 0, "Bulkfree scan depth limit");
