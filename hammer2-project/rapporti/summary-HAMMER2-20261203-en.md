@@ -342,7 +342,7 @@ Where it loses. Programs that fsync after every write: each fsync rewrites the c
 Space. On HAMMER2, df also counts the dead blocks left by copy-on-write until bulkfree has run twice: the ports tree showed 1,489 MiB in df and 708 MiB once they were freed. vfs.hammer2.bulkfree_tps is now 100000 by default, so a bulkfree pass over a million files takes about 10 seconds instead of 215.
 
 
-Limits. One machine, a SATA SSD without DRAM, reached through image files in a VM, default settings only: on NVMe or on spinning disks the ratios can change. Full report, in Italian: hammer2-project/rapporti/PRESTAZIONI-rapporto-20261203.md.
+Limits. One machine, a SATA SSD without DRAM, reached through image files in a VM, default settings only: on NVMe or on spinning disks the ratios can change. Full report: hammer2-project/rapporti/PERFORMANCE-report-20261203-en.md (Italian original: PRESTAZIONI-rapporto-20261203.md).
 
 
 What remains to be done
