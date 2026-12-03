@@ -1,0 +1,64 @@
+Misura del kernel #11 (scansione registrata del flush), scritte PRIMA della corsa -- 25/11/2026 [claude]
+Carico: crash_carico.sh per 600 s senza crash (misura_scan.sh), VM h2prova, immagini su da0p2.
+P1 (dura)   I VIOLAZIONI = 0: nessun figlio visitato fuori dall'albero o con genitore diverso.
+P2 (dura)   niente panic; nessuna «lock order reversal» nuova in console nella finestra; smontaggio pulito;
+            dopo: fsck -f rc=0 sui due volumi e marcatori intatti (crash_verifica, giro 1005).
+P3 (media)  E «rbremove con scansione del genitore in corso» > 0 in 600 s (rm -rf del rumore durante i flush).
+P4 (nessun valore previsto) A delta = quante volte la correzione e' scattata. Regola fissata ora:
+            se A = 0, questo carico NON esercita il percorso corretto e la correzione resta non provata
+            (serve un carico mirato); se A > 0 e P1/P2 reggono, il percorso e' esercitato senza danni.
+            Coerenza: A >= «rbremove del PROSSIMO della scansione piu recente» (A conta anche le scansioni
+            piu' esterne della stessa lista).
+
+== ESITO corsa 1 (10:25-10:35) ==
+P1 CONFERMATA: 0 violazioni su 5 240 595 visite.  P2 CONFERMATA: console pulita, smontaggio ok, giro 1005
+fsck rc=0 x2, 1388/1388 marcatori.  P3 CONFERMATA: 2 501 817 rbremove con scansione del genitore in corso
+(su 37 205 173).  P4: A = 0 e «PROSSIMO della scansione» = 0 -> per la regola fissata: correzione NON esercitata.
+
+== Corsa 2, previsioni scritte PRIMA (25/11 ~10:50) ==
+Domanda: perche' 2,5 M rimozioni con scansione in corso e mai il prossimo? Ipotesi: le fa il thread del flush
+stesso (dentro la ricorsione, sul figlio appena visitato), innocue.
+Q1 (media) >= 99% delle rbremove con scansione in corso avvengono nel thread che sta eseguendo hammer2_flush.
+Q2 (nessun valore) rbremove con scansione in corso da ALTRI thread: e' l'esposizione vera (la corsa di Opus §5).
+Q3 (dura) «PROSSIMO della scansione» resta 0 nel thread del flush (il flusher non tocca il fratello successivo).
+
+== ESITO corsa 2 (300 s) ==
+Q1: 1 326 641 / 1 326 641 rimozioni con scansione in corso da un thread DENTRO hammer2_flush (100%).
+Q2: 0 da thread fuori dal flush.  Q3: 0 (prossimo della scansione mai tolto).  A delta 0.  Console pulita.
+Limite: «dentro hammer2_flush» non vuol dire «il thread che scansiona» (un fsync di un altro processo conta).
+Nota: hammer2_trans_init NON esclude il frontend dal flush (solo flush contro flush per pmp).
+
+== Corsa 3, previsioni scritte PRIMA ==
+Attribuzione esatta: la struttura scan sta sullo stack del thread che scansiona; «proprio» = scan_inprog dentro
+[td_kstack, td_kstack + td_kstack_pages*4096) del thread che rimuove.
+R1 (media) 100% delle rimozioni con scansione in corso sono del thread che scansiona (il figlio appena visitato).
+R2 (nessun valore) rimozioni quando la lista ha >= 2 scansioni (due flusher sullo stesso genitore).
+R3 (dura) A delta = 0 come nelle corse 1 e 2 (stesso carico).
+
+== ESITO corsa 3 (10:42, 300 s previsti): PANIC, nessun totale ==
+panic: lock "h2_rep" 0xfffffe008c923810 already initialized; getdirentries -> hammer2_readdir -> xop_readdir ->
+chain_lookup -> hammer2_chain_repparent -> sx_init_flags -> lock_init. R1/R2/R3 NON misurate.
+ddb x/gx: lo_name 0x2d, lo_flags = meta' bassa di 0xfffff80039e94a00 (bit 16 LO_INITIALIZED acceso per caso), poi
+frame pointer e indirizzo di ritorno: AVANZI di un frame precedente, NON un vecchio h2_rep (show lock fallisce).
+Causa: reptrack sullo stack, sx_init senza SX_NEW e mai sx_destroy (vendor uguale). In piu' repchange prende
+reptrack->spin e non lo rilascia (vendor E DragonFly master uguali, li' con kprintf «debug repchange»).
+Correzioni (kernel #12): SX_NEW + hammer2_spin_destroy in repparent; spin_unex in repchange.
+
+== Corsa 4 (kernel #12), previsioni scritte PRIMA ==
+Stesso carico, 600 s, DTrace su sx_init_flags con nome «h2_rep» (fbt; arg0 = lock_object).
+S1 (dura)  nessun panic; console senza LOR nuove; dopo: fsck -f rc=0 x2, marcatori intatti.
+S2 (nessun valore) N = inizializzazioni di h2_rep (strada lenta di repparent); K = quante con LO_INITIALIZED
+           gia' acceso nella memoria (ognuna = panic col #11). Se K > 0 senza panic la correzione e' provata sul
+           percorso vero; se K = 0 resta provata solo per costruzione (SX_NEW salta il controllo per definizione).
+S3 (nessun valore) repchange con una reptrack attaccata: conteggio (atteso raro, forse 0).
+
+== ESITO corsa 4 (kernel #12, 11:06-11:16, 600 s) ==
+S1 CONFERMATA: nessun panic, 0 righe panic/LOR in console; giro 1007 fsck -f rc=0 x2, 3785/3785 marcatori.
+S2: N = 9 inizializzazioni di h2_rep, K = 6 con LO_INITIALIZED gia' acceso (lo_flags 266b4600, 6d5b4e00,
+    5edd3a00 x2, 5af75600, 267f0200: meta' basse di puntatori, stesso indirizzo fffffe008c8f1810) -> 6 panic
+    evitati: per la regola fissata la correzione e' PROVATA sul percorso vero.
+S3: repchange chiamata 30 919 volte, MAI con una reptrack attaccata -> lo spin_unex e' corretto per costruzione,
+    non esercitato.
+INF (non misurato): K/N cosi' alto e nessun panic in ~1500 giri senza DTrace fanno pensare che le sonde fbt
+    lascino sullo stack i puntatori che diventano il residuo; il difetto resta reale (basta un puntatore qualunque
+    col bit 16 acceso), la frequenza senza DTrace e' ignota.

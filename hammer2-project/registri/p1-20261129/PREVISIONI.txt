@@ -1,0 +1,19 @@
+PREVISIONI P1, interfaccia di montaggio (scritte PRIMA, 29/11 ~18:15), kernel #26 (0877fa819, sha df370e36...)
+nella VM h2prova (world del 22/11: c'e' ancora /sbin/mount_hammer2 vecchio):
+A1 `mount -t hammer2 /dev/vtbd1 /mnt/h2a` (senza @) riesce; `mount` e statfs mostrano /dev/vtbd1@DATA.
+A2 `mount -t hammer2 /dev/vtbd2@DATA /mnt/h2b` riesce; nome invariato.
+A3 il vecchio mount_hammer2 (che passa "hflags") FALLISCE: «mount option <hflags> is unknown».
+A4 fstab con /dev/vtbd1@DATA: `mount -a` due volte -> la seconda non monta nulla, nessun doppio montaggio.
+A5 fstab con /dev/vtbd1 (senza @): comportamento da OSSERVARE (strcmp diverso da f_mntfromname): lo scrivo, non lo prevedo.
+A6 spec piu' lunga di MNAMELEN: ENAMETOOLONG.
+ESITI (29/11 18:20, kernel #26; uscita: prova-mount.txt):
+A1 CONFERMATA: senza @ monta, nome registrato /dev/vtbd1@DATA.
+A2 CONFERMATA: /dev/vtbd2@DATA.
+A3 CONFERMATA: vecchio mount_hammer2 -> «Invalid argument», dmesg «mount option <hflags> is unknown».
+A4 CONFERMATA: due mount -a, un solo montaggio.
+A5 OSSERVATO: anche con /dev/vtbd1 senza @ il 2o mount -a non rimonta. Motivo (sbin/mount/mount.c ismounted()):
+   fs_spec si confronta con f_mntfromname SOLO per i filesystem «rimontabili» (ufs, ffs, ext2fs); per hammer2 bastano
+   punto di montaggio e tipo. F7 della brief vale quindi solo per quei tre; la forma canonica serve comunque a fsck(8)
+   e a chi legge mount(8).
+A6 CONFERMATA: 1110 caratteri -> «File name too long» (ENAMETOOLONG dal controllo nuovo di hammer2_mount: quello
+   generico di vfs_mount.c guarda solo fstype e fspath).

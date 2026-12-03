@@ -1,0 +1,257 @@
+Subject: HAMMER2: durability issues found by crash testing a FreeBSD
+         port -- do they also apply to DragonFly?
+
+Hello,
+
+I am porting HAMMER2 to FreeBSD 16-CURRENT (amd64) as a native root
+file system, starting from Tomohiro Kusumi's freebsd_hammer2 v1.2.13.
+A crash-consistency test found several durability problems.  Some are
+specific to the FreeBSD port, but for five of them the corresponding
+DragonFly code is the same as ours, so I would like to ask whether you
+are already aware of them, whether some are intended behaviour, and
+whether fixes already exist.
+
+Important caveat: I have NOT reproduced anything on DragonFly.  All
+statements about DragonFly come from reading master (commit
+d23da7dd7ddf, 2026-11-24; sys/vfs/hammer2) and finding the same code
+paths.  Line numbers below refer to that commit.
+
+
+How the problems were found
+---------------------------
+
+- A loop that kills a bhyve VM at a random point (every 5-60 s, about
+  3000 kills so far) while it runs:
+  * files written as write -> fsync -> rename -> fsync(dir); a file
+    counts as "confirmed" only after the second fsync returns;
+  * fsx on a second volume;
+  * cp -R /usr/share/man and rm -rf in a loop;
+  * hammer2 bulkfree on both volumes every 5 seconds.
+- After every kill, with the volumes not mounted:
+  * fsck_hammer2 -f without -b, so ALL FOUR volume header zones are
+    checked, not only the best one, and -f keeps going after the
+    first error;
+  * then mount, and verify the sha256 of every confirmed file.
+- Kernel built with INVARIANTS and WITNESS.  Failures are analysed
+  with DTrace and with hammer2 show / hammer2 freemap on preserved
+  copies of the images.
+
+Some of these settings are much harsher than normal use: bulkfree every
+5 s, thousands of fsyncs, and fsck of the non-best zones.  Several of
+the problems below damage only the OLDER volume roots, the ones the
+mount code falls back to when the best header is unusable.  In normal
+use they would go unnoticed until a fallback is actually needed.
+
+
+1. fsync does not make a newly created file durable
+---------------------------------------------------
+
+DragonFly: hammer2_vnops.c:216-276 (hammer2_vop_fsync).  The comment
+at :250-256 says:
+
+    "NOTE! We are not in a flush transaction.  The inode remains on
+     the sideq so the filesystem syncer can synchronize it to the
+     volume root."
+
+Observed (FreeBSD port, same code): after fsync() returned, 57 of 170
+confirmed files were missing after the first crash, and fsck was
+clean.  The volume simply came back at the last periodic sync point.
+fsync flushes the inode's chains but nothing links them to a new
+volume root, and new inodes are not even inserted in their directory
+until the sync.
+
+Our change: for MNT_WAIT fsync, also run the PFS sync down to the
+volume header (hammer2_vfs_sync_pmp), so that fsync() returning
+implies the data is reachable from a volume header.  In the next 85
+crash cycles, 57 839 verifications of confirmed files (each file is
+re-checked in the 10 cycles after it was written) found none missing.
+
+Question: is the current DragonFly behaviour intentional, i.e. is
+fsync not meant to guarantee durability across a crash until the
+syncer runs?
+
+
+2. A freemap block can be rewritten more than once per fchain flush,
+   overwriting the copy of the oldest volume root
+--------------------------------------------------------------------
+
+DragonFly:
+- hammer2_disk.h:211-218: "There are FOUR volume roots representing
+  the last four synchronization points, so the freemap must be
+  consistent no matter which volume root is chosen by the mount code";
+- each modification of a freemap block moves it to the next of
+  HAMMER2_NFREEMAPS (8) reserved copies, hammer2_freemap.c:92-109;
+- hammer2_flush_core() scans a parent's children a second time
+  (hammer2_flush.c:607-620) when ONFLUSH was set again during the
+  first scan.
+
+Observed: after 221 clean kills, fsck_hammer2 -f reported "Bad
+HAMMER2_CHECK_FREEMAP" on freemap leaf 0, only in the OLDEST of the
+four zones.  On the media, three newer versions of that leaf had been
+written after the last volume header; the third one went over the
+oldest header's copy.
+
+Measured with DTrace, no crash, 180 s:
+- 89 of 704 fchain flushes wrote some freemap block more than once;
+- a new reservation reached a distance of 8 copies from the oldest
+  header's copy 7 times.
+
+Mechanism: hammer2_flush_recurse() releases the parent while it
+flushes a child, and frontend allocations modify a leaf the flush has
+just written.  The flusher itself sets ONFLUSH on the grandparent when
+it updates a parent's blockref, so the second scan runs on every flush
+that writes a leaf.  With w writes of a block per flush, a reservation
+can reach 4w+1 copies past the oldest header's copy, so w must be 1.
+This seems to date back to the removal of the sync_tid /
+delete-duplicate deferral in 2014 (a71db85d9a).
+
+Our fix: for FREEMAP and FREEMAP_NODE parents, scan the children once.
+A child modified again after its write stays MODIFIED for the next
+flush.  ONFLUSH is then recomputed from the children without writing.
+Measured after the fix: 0 of 672 flushes wrote a block twice, and the
+maximum distance was 5.
+
+
+3. bulkfree can let a block be reused while an older volume root still
+   references it
+----------------------------------------------------------------------
+
+DragonFly:
+- hammer2_ioctl.c:1088-1164 (hammer2_ioctl_bulkfree_scan) does ONE
+  sync, then takes the snapshot, then runs the pass;
+- the pass stages blocks 11 -> 10 and frees them 10 -> 00 on the next
+  pass.
+
+Observed: fsck_hammer2 -f reported "Bad HAMMER2_CHECK_XXHASH64" on a
+data block that only the OLDEST volume root (header N) referenced.
+- The freemap had the block as 11 in header N, and as 10 already in
+  N+1, N+2 and N+3.
+- The file's later versions were in other blocks.
+- The block had been freed and overwritten before header N+4.
+
+Only 2-3 headers separated the last header that referenced the block
+from its reuse, while the media keeps 4.  A sync writes a header only
+if something changed, so "one sync per pass" does not even guarantee
+one header per pass on an idle file system.
+
+Our fix:
+- count the volume headers actually written (in memory);
+- remember the count right after each bulkfree snapshot;
+- before the next pass, sync (at most 4 times) until 4 more headers
+  have been written; if that does not happen, the pass leaves its
+  staged blocks staged and a later pass frees them;
+- on ENOSPC, free as before.
+
+Measured: over 126 passes, every pass that freed had at least 4
+headers since the previous snapshot (independent DTrace count of
+header writes), and frees still happened in 127 of 128 passes.
+
+
+4. hammer2_chain_repchange() leaves reptrack->spin locked
+---------------------------------------------------------
+
+DragonFly: hammer2_chain.c:2309-2336.  hammer2_spin_ex(&reptrack->spin)
+at :2323 has no matching unlock.  hammer2_chain_repparent() later takes
+the same spinlock (:2267) when it follows a reptrack that has moved,
+so that path would spin forever.  The debug kprintf at :2332 suggests
+the path is rare.
+
+We never observed it: under our load repchange ran 30 919 times and
+never had a reptrack attached.  The fix is a single
+hammer2_spin_unex(&reptrack->spin) after the reptrack is moved.
+
+
+5. Metadata blocks referenced by a volume header can still be only in
+   memory when the header is written
+--------------------------------------------------------------------
+
+DragonFly:
+- hammer2_io_putblk() turns a DIRTY dio into a delayed write
+  (bdwrite) only on its last release (hammer2_io.c:388-500);
+  while any reference is held, the buffer stays locked with
+  BUF_KERNPROC and is not B_DELWRI;
+- the flush only computes check codes for INDIRECT, FREEMAP, DIRENT
+  and INODE blocks.  The comment "Buffer I/O will be cleaned up when
+  the volume is flushed" is at hammer2_flush.c:866-875;
+- the flush then does VOP_FSYNC(devvp, MNT_WAIT) and writes the
+  header (:1462-1472).
+
+If another thread holds another chain in the same 64 KB buffer when
+the flush reaches VOP_FSYNC, the buffer is not on the vnode's dirty
+list.  It is not written, and the header goes out first.  A lookup, a
+create, the bulkfree scan or the xop queue is enough.  A crash before
+the last release leaves the header pointing at the block's previous
+content.  hammer2_io_bwrite() (:633-640) also defers its write to the
+last release, so file data written via IO_SYNC has the same exposure.
+
+Observed twice on the FreeBSD port:
+- An INDIRECT block of the SECOND-NEWEST volume root had a bad check
+  code.
+- In the two older roots the block was free (00); the second-newest
+  root had allocated it.
+- The media still held the block's previous content: an indirect
+  block with mirror_tid ~270-390 syncs older.
+
+Measured with a debug audit in the kernel, no crash.  Before each
+volume header, the thread that writes it checks every block whose
+check code its own flush recorded.  If the block's buffer is still
+referenced and dirty, or still B_DELWRI, the block is reread from the
+media and its XXH64 compared with the recorded one.  (Our first
+attempts with DTrace attributed blocks to the wrong header when two
+syncs overlapped; checking per thread and rereading the media avoids
+both problems.)  30 minutes each under the same load:
+- unfixed: 17 blocks in 7 different headers were NOT on the media
+  when their header was written, out of 4.58 million checked.  All
+  were INDIRECT blocks whose dio was held dirty by another reference
+  and whose buffer was not B_DELWRI;
+- with the fix below: 0, out of 5.48 million checked.  The fix wrote
+  63 held buffers.
+
+The fix (designed with an external review):
+- flag a dio whenever a check code of a block in it is recorded (in
+  the flush, and in hammer2_write_bp() for file data);
+- keep flagged dios on a per-device list, and take them off on the
+  last release (the buffer is then B_DELWRI);
+- just before VOP_FSYNC(devvp), write the buffers of the flagged dios
+  that are still referenced with a direct BIO_WRITE, holding a
+  reference until the write completes, so that no newer write of the
+  same buffer can be issued before it lands;
+- a failed write keeps the header from being written.
+
+
+Found in the FreeBSD port only (for completeness)
+-------------------------------------------------
+
+These do not apply to DragonFly:
+
+- dio->refs was updated with plain read-modify-writes under dio->lock
+  in some places and with lockless atomics in others (setdirty,
+  bdwrite, bawrite, bwrite, xop_gdata).  The DIRTY bit could be lost:
+  3832 modified buffers were released clean in 300 s.  DragonFly uses
+  cmpset loops everywhere.
+- hammer2_chain_repparent() initialised the stack reptrack's lock
+  (sx) without SX_NEW and never destroyed it.  This caused a panic
+  under INVARIANTS ("already initialized").
+- RB_SCAN in the port does not track removals during the scan the way
+  DragonFly's RB_REMOVE does.  We fixed it, but never saw it trigger.
+
+
+What I am asking
+----------------
+
+1. Are you aware of items 1-5?  Are any of them intentional, item 1
+   in particular?
+2. Do fixes exist already, in DragonFly or elsewhere?
+3. Would diffs for any of these be useful to you?  They are against
+   the FreeBSD port, but the changes for items 2-5 are local to
+   hammer2_flush.c, hammer2_ioctl.c, hammer2_bulkfree.c,
+   hammer2_chain.c and hammer2_io.c.  The DTrace scripts and the
+   preserved disk images are available too.
+
+The analysis, DTrace measurements and fixes were done by an AI
+assistant (Claude, by Anthropic) working on my machine.  An external
+reviewer checked items 2 and 5 against the code.  I am happy to rerun
+anything you suggest.
+
+Thank you,
+[name]

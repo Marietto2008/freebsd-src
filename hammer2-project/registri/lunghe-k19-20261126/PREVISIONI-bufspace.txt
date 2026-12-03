@@ -1,0 +1,95 @@
+PREVISIONI -- riproduttore dello stallo del bufspace (scritte PRIMA di eseguire), 26/11/2026 ~19:15  [claude]
+Banco: VM h2prova su ada2p2, LENV=kern.nbuf=2048 (un dominio da ~32 MB), volumi nuovi, riproduci_bufspace.sh 20.
+  R1 kernel #19 (senza correzione): lo stallo si ripresenta entro 20 minuti: la copia smette di avanzare,
+     bufspace resta a ~hibufspace con dirty alto, bufdaemon con wchan «newbuf»; poi panic deadlkres. In DDB:
+     bufdaemon in hammer2_strategy -> ... -> getblkx -> bufspace_wait (come alle 18:30).
+  R2 kernel con la correzione: 20 minuti senza stallo (giri che continuano, nessun panic), bufdaemon mai fermo
+     su «newbuf» per piu' di qualche campione consecutivo.
+Falsificazione: R1 falso (niente stallo in 20 min) = il riproduttore non prova niente: R2 non sarebbe una prova;
+  in quel caso si stringe (nbuf piu' piccolo, copie in parallelo) PRIMA di scrivere la correzione.
+
+ESITO R1, primo tentativo (VM avviata ~19:11 ora della VM): STALLO dopo 26 giri (~4 min): ada2 a zero I/O, bhyve
+a 0% di CPU, sshd risponde col banner ma il login resta appeso; deadlkres NON scattato in 5+ minuti (nessuno su un
+lock). Ultimo campione salvato: bufspace 31461376/hi 32899072, dirty 268 (gli ultimi campioni sono andati persi
+con la VM). Le pile in DDB NON ci sono: l'NMI iniettato (bhyvectl --inject-nmi) ha prodotto un double fault e DDB
+non rispondeva piu'. Comportamento = R1, prova del MECCANISMO mancante -> secondo tentativo con sorvegliante
+sull'host (sorveglia_stallo.sh: 6 campioni da 10 s senza I/O -> CR ~ Ctrl-B -> bufqueues/alllocks/ps/alltrace).
+
+ESITO R1, secondo tentativo (21:06-21:09 ora dell'host): STALLO in ~3 min, DDB salvato (ddb-stallo-r1.txt):
+dominio unico bufspace 32804864/hi 32899072, dirtyq 506 (32673792 byte), cleanq 1; in bufspace_wait: bufdaemon
+(flushbufqueues -> hammer2_strategy -> xop_strategy_write -> assign_physical -> dedup_lookup -> io_getblk ->
+cluster_read -> getblkx -> bufspace_wait), syncer, cp. R1 CONFERMATA, meccanismo compreso (anche una LETTURA del
+dispositivo nella strategy, quella della dedup, basta).
+
+PREVISIONI per il kernel #20 (hammer2-root 6fbe0dd37 + parte 2 non ancora registrata: conteggio wpend con
+B_FS_FLAG1, freno a S = hibufspace/domini/4 con bawrite in write_file; manopola debug_devvp_domain), scritte PRIMA
+di eseguire, 26/11/2026 ~23:20 (parere Opus §6)  [claude]
+  P1 (=R2) riproduttore (kern.nbuf=2048, un dominio) 20 minuti: nessuno stallo (sorveglia_stallo.sh non scatta),
+     giri che continuano; il bufdaemon consegna (vfs.hammer2.bdq_handoffs > 0)
+  P2 vfs.hammer2.wpend_max <= S + scrittori x 64 KB = 8224768 + 65536 (uno scrittore: cp) = 8290304 byte
+     (strutturale: se superato, c'e' un produttore di buffer segnati non visto)
+  P3 vfs.hammer2.wpend_residual = 0 alla fine (e wpend torna a 0 dopo umount/sync)
+  P4 fsx con troncamenti su h2a con nbuf=2048: «All operations completed A-OK!»
+  P5 il bufdaemon non compare con wchan «newbuf» per piu' di un campione di fila nel registro del riproduttore
+Poi: riproduci_bufspace2.sh (file grandi casuali, 4 scrittori: P2 con 5 scrittori = 8224768 + 327680),
+  4 domini con debug_devvp_domain=1 + prova_lor (il primo stallo), pjdfstest, poi le 24 ore.
+
+ESITO kernel #21, riproduttore 20 min (23:19-23:39): P1 CONFERMATA (165 giri, nessuno stallo; bdq_handoffs 43587,
+bdq_maxlen 124); P2 CONFERMATA (wpend_max 8257536 <= 8290304; S = 8224768); P3 CONFERMATA (wpend 0 e residual 0
+alla fine); P5 CONFERMATA (bufdaemon: qsleep 189, psleep 36, wdrain 14, «-» 2, newbuf 0 su 241 campioni).
+Da notare: wpend_bawrites 1820147 (con S = 8 MB chi scrive va quasi sempre in linea: costo da misurare).
+
+ESITO P4 (23:39-23:43): fsx -N 300000 con bulkfree ogni 30 s: «All operations completed A-OK!», wpend 0, residual
+0. MA bdq_handoffs e wpend_bawrites invariati: fsx da solo non ha esercitato consegna e freno -> P4 vale solo per
+la riconciliazione sotto truncate senza pressione.
+PREVISIONI P6 (scritte prima, 23:45): riproduci_bufspace2.sh 20 min (4 scrittori di file da 256 MB casuali + cp -R
+/usr/lib a ciclo) INSIEME a fsx -N 1000000 con troncamenti sullo stesso volume h2a, bulkfree ogni 30 s:
+  nessuno stallo; fsx A-OK; wpend_max <= S + 6 x 64 KB = 8224768 + 393216 = 8617984; residual 0;
+  bdq_handoffs cresce (la consegna e' esercitata sotto truncate di fsx).
+
+ESITO P6 sul #21 (23:45-23:47): FALSIFICATA dopo ~2 minuti, ma NON dal bufspace (cleanq 379, dirty 102, bufdaemon
+in attesa normale). STALLO NUOVO, difetto del PORT (DragonFly non ha ipdep): hammer2_xop_testset_ipdep() dorme su
+xop_cv[idx] dopo aver acceso HAMMER2_PMPF_WAITING, flag UNICO per tutto il PFS; un unset su un altro indice lo
+spegne e sveglia solo la sua cv -> risveglio perso. Dimostrato in DDB (ddb-stallo-k21-p6-letture.txt): il bulkfree
+dorme su xop_cv[9] con ipdep_lists[9] VUOTA e pmp->flags = 0. In piu' |= e &= non atomici su pmp->flags sotto 32
+lock diversi contro atomic_set/clear di PMPF_EMERG. Correzione: wakeup sempre della cv dell'indice, flag tolto.
+PREVISIONE P6bis (scritta prima, kernel #22 = #21 + correzione ipdep, ~23:55): stesso carico di P6, stesse soglie
+(wpend_max <= 8617984, residual 0, fsx A-OK), nessuno stallo in 20 minuti; nessun thread in «h2pmp_x» per piu' di
+un campione (controllo a fine prova con ps -axo wchan).
+
+ESITO P6bis sul #22 (23:57-00:18): nessuno stallo in 20 min (sorvegliante), fsx -N 1000000 A-OK, residual 0, wpend
+0 alla fine, nessun thread in h2pmp alla fine, bdq_handoffs 4677 (maxlen 95), wpend_bawrites 637167; bufdaemon:
+psleep 214, wdrain 17, qsleep 8, newbuf 0. MA wpend_max 8781824 > 8617984 (S + 6 x 64 KB): previsione FALSIFICATA
+di 163840 byte. Sospetti: putpages nel contesto di syncer/laundry (scrittori non contati), buffer a cavallo
+dell'EOF nel truncate (bdwrite senza freno). Misura: DTrace su hammer2_wpend_mark con wpend > S, chi la chiama.
+
+MISURA (00:25, DTrace hammer2_wpend_mark con wpend > S, 150 s sotto lo stesso carico, sopra_s.txt): chiamanti
+dd/cp/fsx da hammer2_write_file (scritti in linea: atteso) e fsx da hammer2_truncate_file+0x151 (1221 volte): il
+buffer a cavallo dell'EOF era segnato e lasciato SPORCO (bdwrite) senza freno = il produttore non contato.
+Syncer e laundry: assenti. Correzione: in truncate, sopra S bawrite invece di bdwrite (kernel #23).
+PREVISIONE P6ter (scritta prima, #23): stesso carico di P6bis, 20 min: nessuno stallo, fsx A-OK, residual 0,
+wpend_max <= 8617984 (S + 6 x 64 KB).
+
+ESITO P6ter sul #23 (00:31-00:52): nessuno stallo (sorvegliante 19 min), fsx -N 1000000 A-OK, residual 0, h2pmp 0,
+bdq_handoffs 6685 (maxlen 118), wpend_bawrites 1093396; wpend 65536 alla fine (un buffer ancora sporco, non residuo).
+wpend_max 8650752 > 8617984: FALSIFICATA ancora, di 32768 byte (prima 163840). Misura in corso (01:00, sopra_lim.d,
+10 min): ogni hammer2_wpend_mark con wpend > limite - 64 KB, con pila.
+
+MISURA sopra_lim.d (10 min, 01:00-01:10): 7 segni con wpend > 8552448 all'ingresso, TUTTI da hammer2_write_file
+(dd 6, fsx putpages/msync 1): il percorso col freno, nessun produttore senza freno. Massimo all'ingresso 8585216
+(+ 64 KB = 8650752, il massimo di P6ter). Quindi il limite registrato S + 6 x 64 KB era troppo stretto: si sono
+visti fino a 6,5 buffer in volo oltre i byte sporchi; la spiegazione esatta del mezzo buffer resta APERTA.
+Per lo stallo non cambia: totale <= 8,65 MB su un dominio da 32,9 MB (hibufspace), > 24 MB restano ai buffer del
+dispositivo. Correzione del truncate (bawrite sopra S) tenuta: era un produttore vero (1221 segni sopra S).
+
+PREVISIONI P8 (scritte prima, 01:15; kernel #24 = 423f6466a pulito; VM 8 GB senza nbuf: 4 domini;
+vfs.hammer2.debug_devvp_domain=1 PRIMA di newfs/mount, cosi' tutti i vnode dei file stanno nel dominio del devvp):
+  prova_lor.sh (lo stesso carico del primo panic delle 18:30) finisce: nessuno stallo, nessun panic deadlkres;
+  0 LOR fra classi hammer2; wpend_residual 0; bdq_handoffs >= 0 (registrato);
+  wpend_max <= S_dom + 8 x 64 KB con S_dom = hibufspace / 4 / 4 (registrato dalla VM).
+Poi pjdfstest 230/230 sullo stesso kernel.
+
+ESITO P8 (#24, 4 domini, debug_devvp_domain=1, 01:15-01:16): prova_lor completa (fsx A-OK, copie e cancellazioni
+di /usr/share e /usr/lib, bulkfree, smontaggio), LOR 0, wpend_max 54132736 <= 54611968, residual 0,
+wpend_bawrites 60187, bdq_handoffs 0 (il freno ha tenuto wpend sotto S: la consegna qui NON e' stata esercitata).
+Limite: niente controprova con la manopola sul kernel vecchio (la manopola esiste solo dal #24).

@@ -1,0 +1,83 @@
+PREVISIONI G3 (scritte PRIMA, 30/11 ~10:00). Albero a P3: ac804b937 (contratto di fsck_hammer2), d4fef244a (/rescue),
+8e77e96c3 (periodic 160.clean-hammer2), hammer2.4 -L ROOT. Radice nuova radice-h2-g3.img (world e kernel di P3), VM h2radice.
+C1 preen (background_fsck=NO, passno 1): al boot fsck(8) chiama fsck_hammer2 -p: «/dev/vtbd0p1@ROOT: 4 of 4 volume headers
+   valid», niente scansione completa (console da ~1,2 MB a qualche KB per avvio), avvio fino a ssh.
+C2 background (background_fsck=YES): al boot «DEFER FOR BACKGROUND CHECKING» per /; poi bgfsck (fsck -B) esegue
+   fsck_hammer2 -B sulla radice montata e riesce (registro di bgfsck/syslog).
+C3 codici d'uscita attraverso fsck(8) (fsck -p -c <fstab di prova> su volumi md): intestazioni buone -> 0; una copia
+   guastata -> 0 con la copia segnalata; tutte guastate -> 8 («NO VALID VOLUME HEADER»); fsck -F -> rimanda (exit 0).
+C4 utente singolo: /rescue/hammer2 -s / pfs-list e /rescue/fsck_hammer2 -p /dev/vtbd0p1@ROOT funzionano.
+C5 periodic: scritto e cancellato ~2 GiB, due esecuzioni di 160.clean-hammer2 (bulkfree: libera alla seconda scansione):
+   df mostra lo spazio tornato (misurabile: > 1 GiB); periodic daily con il default lo esegue (daily_clean_hammer2_enable=YES).
+ESITO C2, primo avvio (30/11 10:21): FALSIFICATA. Al boot «/dev/vtbd0p1@ROOT: DEFER FOR BACKGROUND CHECKING» (giusto: -F esce 0, console
+13 KB invece di ~1,2 MB), MA il controllo in background non e mai avvenuto: nessuna riga fsck nel syslog. Causa: fsck -B
+include un fs solo se getmntpoint(fs_spec) trova il montaggio, e getmntpoint() (libutil) guardava solo nodi e punti di
+montaggio; con nome assoluto inesistente proseguiva per giunta con devstat mai riempito. Corretto in bd7d328a7 (confronto
+con f_mntfromname quando il nome non e un nodo). Prova a mano con la libreria nuova: getmntpoint("/dev/vtbd0p1@ROOT") -> /
+(gli altri casi invariati); fsck -B -p -> «fsck_hammer2 -p -B ...: 4 of 4 volume headers valid». libutil installata nella
+radice di G3 (vecchia in /lib/libutil.so.10.prima-getmntpoint); C2 ripetuta da un avvio pulito.
+ESITO C2 (30/11 10:30, avvio pulito con libutil bd7d328a7): CONFERMATA. Boot: DEFER FOR BACKGROUND CHECKING per /; 60 s dopo,
+syslog: «fsck[1249]: /dev/vtbd0p1@ROOT: 4 of 4 volume headers valid» (fsck -B -p -> fsck_hammer2 -p -B).
+ESITO C1 (30/11 10:34): CONFERMATA. background_fsck=NO: «Starting file system checks: /dev/vtbd0p1@ROOT: 4 of 4 volume
+headers valid», niente scansione completa, console di questo avvio 13 681 byte (G1: ~1,2 MB).
+SCOPERTA G3 C3f (30/11 ~11:00): perdita di dati SILENZIOSA con cp(1) su HAMMER2. Un file appena scritto con cp risponde
+SEEK_DATA(0)=-1 e SEEK_HOLE(0)=0 (tutto buco) finche non va su disco; un secondo cp subito dopo (copy_file_range, salta i buchi)
+produce un file di soli zeri. 3/3 (prova_c3f_catena.sh); dopo sync la copia e giusta; un file scritto con dd risponde giusto.
+Causa: hammer2_bmap_impl in modo seek guarda solo il supporto, e HAMMER2 assegna i blocchi solo quando il buffer si scrive.
+Corretto (correzione vendor) contando come dati i blocchi con un buffer nel vnode.
+PREVISIONE (scritta prima del kernel #28): con la correzione, nella catena E y risponde SEEK_DATA(0)=0 e tutte le copie
+sono UGUALI (9/9); C3f (prova_g3_fsck.sh) passa: fsck -f -p sul volume copiato rc=0.
+ESITO della previsione sul #28 (30/11 11:00): CONFERMATA. Catena E: y=cp x risponde SEEK_DATA(0)=0 SEEK_HOLE(0)=65536 anche prima
+del sync; 9/9 copie UGUALI (prova-c3f-catena-k28.txt).
+ESITO C3 (30/11 11:10, fsck_hammer2 con lettura propria delle intestazioni, commit sotto): CONFERMATA. Attraverso fsck(8):
+C3a buone rc 0; C3b -F (fstab senza noauto) «DEFER FOR BACKGROUND CHECKING» rc 0; C3c zona 0 guastata rc 0 «1 of 2 valid» con la
+copia segnalata; C3d tutte guastate rc 8; C3e -f -p sulle guastate rc 8; C3f -f -p sul volume copiato rc 0 (con la scansione
+completa). Prima della correzione C3d dava rc 1 (exit di hammer2_init_volumes) e C3f falliva per il guasto di SEEK_DATA.
+ESITO C5, primo giro (30/11 ~11:00, kernel #28): FALSIFICATA. 2 GiB casuali scritti e svuotati con >| (il hook vieta le
+cancellazioni; gli stessi blocchi tornano liberi): usato 3,27 -> 5,37 -> 5,38 GB; dopo 160.clean-hammer2 n.1 e n.2 5,38 GB
+(rc 0, ~10 s ciascuna). dmesg: passata 1 «transition->staged 210460»; passata 2 «free deferred 210460, transition->free 0».
+Causa: il freno del #13 (b0e0cb29e) libera i 10->00 solo dopo 4 intestazioni scritte dalla fotografia precedente; l'ioctl
+fa fino a 4 sync, ma una sync su un volume fermo non scrive l'intestazione: su una radice quasi ferma ogni passata rinvia,
+anche a distanza di ore se nel frattempo si scrive poco. Correzione (kernel #29, hammer2_ioctl.c): prima di ogni sync
+dell'ioctl, finche' le 4 intestazioni non ci sono, hammer2_voldata_modify() (come growfs e bulkfree stesso), cosi' ogni
+sync scrive un'intestazione nuova. L'invariante del #13 non cambia: le intestazioni contate sono comunque scritte dopo la
+fotografia precedente.
+PREVISIONE C5 col #29 (scritta PRIMA): stessa prova; passata 1 «transition->staged» ~210000 (o gia' liberati se la
+fotografia vede i 10 vecchi del giro col #28: non ci sono, il riavvio azzera lo stato in memoria ma la freemap su disco ha i
+10 del #28, quindi la passata 1 del #29 puo' gia' liberarli: «transition->free» > 0 alla passata 1 per quei blocchi);
+alla passata 2 «free deferred 0» e «transition->free» ~210000 per i nuovi; df torna a ~3,3 GB (calo > 1 GiB). Nessun
+avviso nel dmesg, fsck_hammer2 -f pulito dopo.
+ESITO C5 col #29 (30/11 ~11:20): CONFERMATA. Usato 5,38 (con i 10 rimasti dal #28) -> 7,48 dopo 2 GiB -> 7,49 svuotati ->
+4,12 GB dopo la passata 1 (dmesg: transition->free 210484 = i rinviati del #28, free deferred 0, transition->staged 131767)
+-> 2,01 GB dopo la passata 2 (transition->free 131767, free deferred 0). Calo totale 5,5 GB; rc 0; dmesg senza avvisi
+hammer2. Registro: prova-g3-periodic-k29.txt. Il controllo completo del volume si fa in C4 (utente singolo, radice in sola
+lettura). Resta da provare «periodic daily» col default (stesso script, chiamato da periodic).
+ESITO C4 (30/11 ~11:35, kernel #29, boot_single="YES" in boot-h29s): CONFERMATA. Prompt di init, /bin/sh; mount -p:
+«/dev/vtbd0p1@ROOT / hammer2 ro». /rescue/hammer2 -s / pfs-list -> LOCAL e ROOT, rc 0; /rescue/fsck_hammer2 -p
+/dev/vtbd0p1@ROOT -> «4 of 4 volume headers valid», rc 0. In piu': controllo completo sulla radice ferma in sola lettura,
+DOPO le liberazioni di C5 col #29 (5,5 GB tornati liberi): /rescue/fsck_hammer2 -f rc 0, /sbin/fsck_hammer2 -f rc 0, 0 righe
+con error/invalid/fail/corrupt. Nota: /rescue e' del world delle 08:53 (fsck_hammer2 senza 94f400be1); /sbin/fsck_hammer2 e
+libutil sono installati a mano (copie vecchie .prima-*). Console: g1-console-20261129-200938.log (coda).
+PREVISIONI (scritte PRIMA, 30/11 ~11:45) per la conferma pulita: world e kernel ricostruiti da b1c5c694e (niente -dirty),
+radice nuova radice-h2-g3b.img con radice-h2-tar.sh + prepara_radice_g1.sh, background_fsck=NO come in C1.
+R1 = C1: al boot «4 of 4 volume headers valid», console del boot di qualche KB per fsck. R2 = C2 (background_fsck=YES):
+DEFER al boot e riga fsck nel syslog entro ~60 s, senza libutil installata a mano. R3 = C3: stessi 6 codici (0,0,0,8,8,0).
+R4 = C4 con /rescue/fsck_hammer2 nuovo: -p ok, e su un volume md con tutte le copie guastate rc 8 (non 1).
+R5 = C5: due passate dopo 2 GiB svuotati, calo > 1,5 GiB, «free deferred 0» alla seconda.
+PREVISIONE ciclo dei crash col #29 (radice di G1, crash_loop_g1.sh, bulkfree ogni 5 s sotto carico): col #29 ogni
+passata forza le intestazioni e libera subito i 10 della passata prima, cioe' molte piu' liberazioni vicino al crash che
+col #26. Se l'invariante del #13 regge: 100 giri senza STOP (marcatori intatti, fsck al boot pulito, nessun
+ERR(00)/ERR(01)->allocated, nessun «00->11 critical»), e nel dmesg dei giri «free deferred» quasi sempre 0.
+ESITO ciclo dei crash col #29 (30/11 11:21-13:23, radice di G1, registri/crash-g1-k29-20261130): CONFERMATA. 100/100 giri
+(8501-8600), 200030 marcatori verificati, 0 persi, 0 rotti, fsck al boot pulito, nessuno STOP. Console dal primo avvio del
+#29: 235 passate bulkfree, TUTTE con «free deferred 0» e transition->free > 0 (2739429 blocchi liberati), 0 ERR(00/01),
+0 «00->11 critical», 0 panic.
+ESITO conferma pulita (30/11 13:24-14:10): radice-h2-g3b.img da immagini/h2radice-20261130-114445 (world+kernel #30 =
+b1c5c694e, niente installato a mano), boot-h dello stesso tar. Volume nuovo: fsck_hammer2 /dev/vtbd1p1 rc 0 (il fsck di
+h2prova, del 22/11, non accetta vol@PFS: rc 1 «open: No such file» in prepara_radice_g1.sh, non un guasto).
+R2 CONFERMATA (primo avvio, background_fsck=YES di default): DEFER al boot, syslog «fsck[1320]: /dev/vtbd0p1@ROOT: 4 of 4
+volume headers valid». R1 CONFERMATA (background_fsck=NO): «4 of 4 volume headers valid» in primo piano, console dal
+montaggio 5,4 KB. R3 CONFERMATA: 0, 0 (DEFER), 0 (1 of 2), 8, 8, 0 (g3b-r3-fsck.txt). R4 CONFERMATA: su md /rescue/fsck_hammer2 -p
+buono rc 0, tutte le copie guastate rc 8 «NO VALID VOLUME HEADER (of 2)»; in utente singolo radice ro, /rescue/hammer2 -s /
+pfs-list rc 0, /rescue/fsck_hammer2 -p rc 0, -f rc 0 (g3b-r4-*.txt). R5 CONFERMATA: 5,39 -> 5,39 -> 2,01 GB, passata 1
+staged 211155, passata 2 free 211155 e free deferred 0 (g3b-r5-periodic.txt).

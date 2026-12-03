@@ -1,0 +1,16 @@
+ATTENDI Hit \[Enter\]|Autoboot|OK
+TASTO  
+ATTENDI OK
+INVIA lsdev
+ATTENDI OK
+INVIA show currdev
+ATTENDI OK
+INVIA ls /boot/kernel/kernel
+ATTENDI OK
+INVIA ls /
+ATTENDI OK
+INVIA load /boot/kernel/kernel
+ATTENDI OK
+INVIA lsmod
+ATTENDI OK
+FINE

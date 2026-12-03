@@ -1,0 +1,51 @@
+PREVISIONI -- G0 sul kernel #19 (hammer2-root c14bf5afa), scritte PRIMA di eseguire, 26/11/2026 ~16:20  [claude]
+Banco: VM h2prova, radice UFS e due volumi NUOVI (g0a 16 GB, g0b 32 GB) su /mnt/ada2p2/hammer2-prove (SSD SATA),
+niente dischi USB nel percorso dei dati. Ordine: prepara.sh (NUOVI=1), pjdfstest, prova_lor, lunghe.sh 24 h.
+
+  Q1 pjdfstest: 230/230 (come #7 e #10)
+  Q2 prova_lor (fsx 200k + copia/cancella + bulkfree + umount): 0 LOR fra classi hammer2 (restano i 4 «duplicate
+     lock of same type» voluti: h2ch, h2ch_core, h2ch_fm, h2ip)
+  Q3 fsx 24 h su /mnt/h2a: nessun errore, FINE rc=124 (scadenza del timeout)
+  Q4 stress2 marcus.cfg 24 h su /mnt/h2b: FINE rc=0
+  Q5 bulkfree ogni 60 s: mai rc != 0; console senza ERR(0[01])->allocated >0, 00->11 critical, CRC errors, aborted
+  Q6 nessun panic, nessun LOR nuovo in console nelle 24 h
+  Q7 alla fine: umount pulito dei due volumi, fsck_hammer2 -f rc=0 su entrambi
+Falsificazione: Q1, Q3-Q7 falsi = G0 NON passa (difetto da studiare). Q2 con un LOR nuovo = da studiare.
+Nota: un ENOSPC di fsx (rc=110/160 con «No space left on device») va distinto da un errore di dati: il 23/11 08:57
+e' successo con il bulkfree appena partito.
+
+AGGIORNAMENTO 27/11 ~01:30 (prima di eseguire): le prove da 24 ore girano sul kernel #24 (hammer2-root 423f6466a:
+#19 + buf_domain_count, consegna del bufdaemon, ipdep, freno wpend, manopola di prova SPENTA), non sul #19, che
+aveva lo stallo del bufspace. Q1 (pjdfstest) sul #24: 230/230 (01:17). Q2 (prova_lor) sul #24 con 4 domini e
+manopola accesa: LOR 0 (il LOR ufs/hammer2 visto dopo viene dai montaggi md di pjdfstest dentro la cartella di
+lavoro: generico del VFS). Q3-Q7 invariate; in piu' Q8: vfs.hammer2.wpend_residual = 0 alla fine.
+
+ESITO Q3 sul #24 (27/11 12:40): FALSIFICATA. fsx FINE rc=151 dopo 10 h 47 min e 71268088 operazioni (24 h del 22/11:
+23954878) per ENOSPC (dowrite/save_buffer: No space left on device), NON per dati sbagliati. Causa: sull'SSD fsx
+ricicla 5-10 GB/min (12:39 -> 12:40: da 5,2 a 15,2 GB prima del bulkfree) contro i ~2 GB/min per cui lunghe.sh
+aveva scelto il bulkfree ogni 60 s, su un volume da 16 GB; in piu' un passaggio su ~650 ha rinviato la
+liberazione (free deferred 372447: 4 sync senza 4 intestazioni nuove, regola di b0e0cb29e) -> APERTO, perche'
+sotto carico continuo non era atteso. Al momento: wpend 0, residual 0, stress2 ancora in corsa.
+PREVISIONE Q3bis (scritta prima, ~12:55): fsx da capo per 24 h su /mnt/h2a con bulkfree ogni 15 s su entrambi i
+volumi (stress2 lasciato correre fino alle 01:53 del 28/11): FINE rc=124, nessun errore; nessun ENOSPC.
+
+ESITO Q4 sul #24 (28/11 01:53): stress2 marcus.cfg 24 h su /mnt/h2b FINE rc=0 -> CONFERMATA. Nessun panic, 0 LOR
+in dmesg, wpend_residual 0. Restano le righe «openat: rmdir(...): No such file» da confrontare con UFS (aperto).
+fsx Q3bis in corso: 113 M operazioni alle 01:55, nessun errore.
+
+ESITI FINALI sul #24 (28/11 12:44-12:55):
+  Q3bis fsx 24 h (dal 27/11 12:43, bulkfree ogni 15 s): FINE rc=124, 403033149 operazioni, nessun errore,
+        nessun ENOSPC -> CONFERMATA
+  Q5 bulkfree mai rc != 0 (registro bulkfree-20261127-124356.log: 0 righe rc=) -> CONFERMATA
+  Q6 nessun panic, 0 LOR in dmesg nelle 24 h -> CONFERMATA
+  Q7 umount pulito di /mnt/h2a e /mnt/h2b, fsck_hammer2 -f rc=0 su vtbd1 e vtbd2 -> CONFERMATA
+  Q8 wpend_residual 0 (wpend 0, wpend_max 262144, bdq_handoffs 0) -> CONFERMATA
+PREVISIONE ciclo dei crash sul #24 (scritta prima, 28/11 ~12:44): 500 giri da 6001, immagini su ada2p2
+(I=/mnt/ada2p2/hammer2-prove), stesso carico del #19: 500/500 puliti (fsck rc=0 su entrambi i volumi, 0 marcatori
+persi o rotti, nessun panic, console senza righe d'errore del bulkfree).
+ESITO ciclo dei crash sul #24 (28/11 19:38:54): CONFERMATA. Giri 6001-6500 dalle 12:46:18, «FINE: 500 giri senza
+errori»: 500/500 con fsck_hammer2 rc=0 su vtbd1 e vtbd2, 720848 verifiche di marcatori, 0 persi, 0 rotti. Lo
+script controlla a ogni giro panic e righe d'errore del bulkfree sulla console e si ferma al primo: nessuno.
+Controprova sulla console intera (vm-console-20261126-153723.log): le righe panic/KDB/db> sono tutte entro la
+riga 4809 (interruzioni DDB volute del 26/11) e l'unico LOR e' alla riga 7585, prima dell'inizio di questa corsa
+(~riga 7796); 0 righe d'errore del bulkfree in tutto il file.

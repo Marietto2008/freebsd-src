@@ -1,0 +1,20 @@
+Kernel #15 = correzione A' (parere di Opus 25/11 §4): HAMMER2_DIO_SETCHECK + lista per dispositivo +
+hammer2_io_flush_pinned() prima di VOP_FSYNC(devvp). Previsioni scritte PRIMA delle misure -- 25/11/2026 [claude]
+Misura: banco/g0/misura_ordine5.sh (= ordine4 + scritture di flush_pinned contate come scritture del buffer, via
+g_io_request BIO_WRITE dentro flush_pinned, + durata di hammer2_vfs_sync_pmp), 300 s, stesso carico.
+Prima il RIFERIMENTO sul #14 (stesso script; la sonda di flush_pinned li' manca, -Z), poi il #15.
+Previsioni (di Opus §8, fatte mie):
+P5 (dura) sul #15 buffer con TARDI_SYNC = 0 (sul #14 la corsa 4 ne ha dati 82; il riferimento deve ridarne > 0).
+P6 (dura) sul #15 vfs.hammer2.dio_pinned_writes > 0 e «scritture di flush_pinned» > 0 (percorso esercitato).
+P6b (dura) «flush_pinned TARDI» = 0 (una scrittura forzata non arriva mai dopo l'intestazione del suo blocco).
+P7 (nessuna soglia) durata di hammer2_vfs_sync_pmp sul #14 e sul #15: si riportano le due distribuzioni.
+P8 (dura) nessun panic, nessuna LOR nuova; fsck -f pulito e marcatori intatti dopo; poi pjdfstest e ciclo dei crash
+   da capo con fsck di tutte le zone.
+Deviazione dichiarata dal disegno di Opus: flush_pinned tratta solo i dio in lista all'inizio (quanti erano), non
+«finche' la lista non e' vuota», per non inseguire le scritture dei dati di altri thread (§4.3: un setcheck
+successivo non riguarda l'intestazione N).
+
+== RIFERIMENTO sul #14 (16:24-16:29, 300 s, misura_ordine5.sh) ==
+buffer con TARDI_SYNC 13 (la corsa 4 ne aveva 82: forte variabilita' fra corse); setcheck SYNC 34 632; 924
+intestazioni; ultimi rilasci tardivi 2412. Durata di hammer2_vfs_sync_pmp: grosso fra 4 ms e 1 s (moda 256 ms-1 s),
+81 fra 1 e 2 s, 3 oltre 2 s. vn_fsync_buf nel sync: quasi tutto < 2 us, coda fino a ~0,5-1 s.

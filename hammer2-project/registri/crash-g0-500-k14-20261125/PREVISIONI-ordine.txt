@@ -1,0 +1,50 @@
+Ordine blocco -> intestazione (ipotesi dei giri 3012/4047), previsioni scritte PRIMA della misura -- 25/11/2026 [claude]
+Contesto: il #14 (DIRTY sotto lock, 3832 -> 0 rilasci puliti dopo setdirty) NON ha tolto il guasto: giro 4047 =
+stesso schema del 3012 (vtbd1, zona PENULTIMA, indiretti con checksum sbagliato). L'attribuzione del 3012 al DIRTY
+perso era incompleta o sbagliata.
+Ipotesi: un buffer diventa scrittura differita (bdwrite) solo all'ULTIMO rilascio del dio; se al VOP_FSYNC(devvp)
+prima dell'intestazione un altro thread tiene ancora il dio (catena bloccata), il buffer non e' nella lista dei
+sporchi e l'intestazione va sul disco prima del blocco che riferisce.
+Misura: banco/g0/misura_ordine.sh, 300 s di crash_carico senza crash, kernel #14.
+O1 (media) TARDI > 0: blocchi passati da setcheck per l'intestazione N scritti DOPO N.
+   Se TARDI = 0 l'ipotesi e' falsa (o la misura non la vede): si cerca altrove (prossimo passo: confrontare il
+   contenuto dei blocchi del 4047 come per il 3012).
+O2 (nessun valore) distribuzione dei buffer ancora pendenti a ogni intestazione.
+Limite noto: un setcheck di un flush concorrente di un'altra PFS fra l'fsync e l'intestazione darebbe un TARDI
+che non riguarda quell'intestazione: se TARDI > 0 si guarda chi tiene il dio (pila) prima di concludere.
+
+== Corsa 1 (14:48-14:53, #14, 300 s): TARDI = 10 808 su 1 820 380 setcheck, 1662 intestazioni ==
+NON conclusiva: un blocco passato da setcheck e poi modificato di nuovo (COW) PRIMA della sua intestazione e'
+superato (l'intestazione riferisce la copia nuova): non deve andare sul disco, ma restava pendente -> falsi TARDI.
+Buffer pendenti a ogni intestazione: per lo piu' 512-4096.
+
+== Corsa 2, previsioni scritte PRIMA ==
+Solo INDIRECT (bref.type 2) da 16 KiB, seguiti per blocco; un blocco esce dai pendenti se la sua catena entra in
+hammer2_chain_modify prima che la sua intestazione sia scritta (superato); bufwrite di un buffer da 64 KiB azzera i
+4 blocchi da 16 KiB che contiene.
+O1' (media) TARDI2 > 0 (blocco indiretto scritto DOPO un'intestazione che lo riferiva). TARDI2 = 0 -> la corsa 1
+    erano blocchi superati e l'ipotesi dell'ordine e' falsa per gli indiretti.
+
+== Corsa 2 (14:54-15:00, #14): 291 righe TARDI2 su 54 242 setcheck di indiretti 16K, 8221 superati, 1402 intest. ==
+Da verificare prima di crederci: (a) i blocchi CANCELLATI prima della loro intestazione (rm -rf del rumore) non
+sono riferiti ma restavano pendenti -> possibili falsi TARDI2; (b) le scritture segnalate partono da offset NON
+allineati a 64 KiB (es. 0x26338000), mentre i dio sono allineati a 64 KiB: buffer di dispositivo sovrapposti?
+(stessi byte in due buffer = scritture vecchie che coprono le nuove).
+
+== Corsa 3, previsioni scritte PRIMA ==
+Come la 2, piu': pend azzerato anche in _hammer2_chain_delete_helper (arg1 = catena) se la sua intestazione non e'
+ancora scritta; conteggio e pile (stack 16) delle bufwrite sul devvp di HAMMER2 con offset NON multiplo di 64 KiB.
+O3 (media) esistono bufwrite disallineate sul devvp; le loro pile dicono chi le crea.
+O4 (nessun valore) TARDI3 dopo la correzione delle cancellazioni (se resta > 0 l'ordine e' violato davvero).
+
+== ESITO corsa 3 (15:01-15:06, #14) ==
+O3 SMENTITA: 0 bufwrite disallineate sul devvp (gli offset «strani» della corsa 2 erano q+0x8000, lo slot del
+blocco, letto male da me).
+TARDI3 = 189 (tolti 6436 superati e 15 035 cancellati prima della loro intestazione), su 45 791 setcheck di
+indiretti 16K e 1132 intestazioni. Ritardo (intestazioni scritte - attesa): 183 casi 0 (ambigui: un flush di PFS
+concorrente col flush del volume puo' far entrare il blocco nell'intestazione dopo); 6 casi 28, 28, 45, 56, 56, 58
+= indiretti mai modificati ne' cancellati, riferiti da decine di intestazioni, scritti SECONDI dopo.
+Meccanismo (dal codice): vn_fsync_buf(MNT_WAIT) ATTENDE i buffer bloccati (LK_SLEEPFAIL), ma un buffer modificato
+mentre il dio e' riferito ha DIRTY solo in dio->refs e non e' B_DELWRI: non e' nella lista dei sporchi, l'fsync
+prima dell'intestazione non lo vede. Il bdwrite avviene solo all'ultimo rilascio del dio. DragonFly: stesso disegno
+(BUF_KERNPROC, bdwrite all'ultimo rilascio).

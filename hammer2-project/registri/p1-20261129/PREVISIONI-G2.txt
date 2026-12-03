@@ -1,0 +1,22 @@
+PREVISIONI G2 (scritte PRIMA, 30/11 ~09:10), kernel #27 (c89e8bdfe, classe hammer2id in GEOM label). VM h2radice
+(radice HAMMER2 fsid d071e7da-ec2f-11f1-8ec7-589cfc001801) e volumi di prova su md(4) dentro la VM.
+B1 all'avvio compare /dev/hammer2id/d071e7da-ec2f-11f1-8ec7-589cfc001801 (glabel status lo elenca su vtbd0p1).
+   Da OSSERVARE: se resta visibile mentre la radice e' montata da /dev/vtbd0p1 (le etichette GEOM spariscono quando
+   il provider sotto e' aperto in scrittura da un altro nome).
+B2 un volume nuovo su md(4): l'etichetta compare dopo newfs_hammer2, ed e' l'fsid stampato da newfs_hammer2.
+B3 mdconfig -d: l'etichetta sparisce.
+B4 intestazioni guastate (un byte cambiato in tutte le copie): nessuna etichetta; una sola copia guastata: etichetta.
+B5 volume su due dispositivi (newfs_hammer2 con due md): nessuna etichetta su nessuno dei due.
+B6 radice: vfs.root.mountfrom="hammer2:/dev/hammer2id/<fsid>@ROOT": l'avvio monta la radice da quel nome, mount -p lo
+   mostra, fsck al boot rc=0, 10 riavvii puliti.
+ESITI B (30/11 09:20, kernel #27; uscita: prova-g2-md.txt):
+B1 OSSERVATO: con la radice montata da /dev/vtbd0p1@ROOT, /dev/hammer2id/ non c e: GEOM toglie i nomi alternativi
+   di un provider aperto in scrittura (come ufsid/gptid). Il taste funziona (B2). -> la radice va montata dal nome (B6).
+B2 CONFERMATA: volume su md0, etichetta hammer2id/a8bcb671-ec9d-11f1-ac9b-589cfc002001 = vol-fsid di newfs_hammer2.
+B3 CONFERMATA: mdconfig -d -> «Label ... removed», etichetta assente; riattaccato -> presente.
+B4 CONFERMATA: tutte le copie guastate -> assente; guastata solo la zona 0 -> presente (dalla zona 1).
+B5 CONFERMATA: volume su md0+md1 (nvolumes 2) -> nessuna etichetta.
+B6 CONFERMATA (30/11 09:15): loader.conf vfs.root.mountfrom="hammer2:/dev/hammer2id/d071e7da-ec2f-11f1-8ec7-589cfc001801@ROOT", fstab
+idem (copia vecchia /etc/fstab.vtbd0p1): «Trying to mount root from hammer2:/dev/hammer2id/...@ROOT []», nessuna attesa; 10/10
+riavvii con / = /dev/hammer2id/...@ROOT rw, scritto, console pulita (registro g1-riavvii-20261130-091015).
+G2 (compare al taste: B2; sparisce alla rimozione: B3; funziona come radice: B6): TUTTE CONFERMATE.

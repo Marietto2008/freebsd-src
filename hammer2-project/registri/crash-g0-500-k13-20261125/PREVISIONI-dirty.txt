@@ -1,0 +1,35 @@
+Bit DIRTY perso nei dio (ipotesi del giro 3012), previsioni scritte PRIMA della misura -- 25/11/2026 [claude]
+Ipotesi: hammer2_io_setdirty/bdwrite/bawrite/bwrite fanno atomic_set_32(&dio->refs, DIRTY..) SENZA dio->lock,
+mentre getblk/putblk/hash_lookup/hash_enter fanno refs++/--/|=/&= NON atomici (sotto dio->lock, hash_enter
+neanche quello): un RMW concorrente cancella il DIRTY appena acceso; il buffer viene rilasciato pulito e mai
+scritto. chain_modify (COW di una catena esistente) = io_bread del blocco NUOVO + bcopy + setdirty: se il DIRTY
+si perde, sul disco resta il contenuto precedente del blocco (osservato a 0x2c534000).
+Misura: banco/g0/misura_dirty.sh, 600 s di crash_carico senza crash, kernel #13 (difetto presente).
+  sd[dio] = 1 al RITORNO di hammer2_io_setdirty; a ogni hammer2_io_putblk:entry con sd[dio] e senza DIRTY in
+  dio->refs -> PERSO; sd azzerato all'ultimo rilascio (refs & 0xFFFFFF == 1).
+D1 (media) PERSO > 0 in 600 s sul #13. Se PERSO = 0 l'ipotesi NON e' confermata da questa misura (puo' essere
+   troppo rara): si resta alla dimostrazione dal codice e al ciclo dei crash.
+D2 (nessun valore) quante chiamate a setdirty e quanti ultimi rilasci con DIRTY (denominatori).
+Dopo la correzione (kernel #14: ogni modifica di refs sotto dio->lock): D3 (dura) PERSO = 0 nella stessa misura.
+
+== Corsa 1 (13:39-13:49, #13): D1 = 11 966 «PERSO» su 21 147 730 setdirty e 170 015 643 putblk ==
+NON conclusiva: il test decide «ultimo rilascio» leggendo refs SENZA lock all'ingresso di putblk; con due rilasci
+concorrenti nessuno vede 1, sd non si azzera e un uso successivo (anche una lettura) risulta PERSO: falsi positivi.
+
+== Corsa 2, definizione esatta, previsioni scritte PRIMA ==
+Dentro putblk (self->dio dall'ingresso al ritorno): bdwrite/bawrite/cluster_write_vn = DIRTY consumato (sd=0);
+bqrelse/brelse con sd[dio]=1 = buffer rilasciato PULITO dopo un setdirty mai scritto = scrittura persa VERA.
+E1 (media) E1 > 0 in 300 s sul #13 (conferma il meccanismo). E1 = 0 -> ipotesi NON confermata (resta il codice).
+E2 (dura, poi) sul #14 E1 = 0 nella stessa misura.
+
+== ESITO corsa 2 (13:50-13:55, #13, 300 s): E1 CONFERMATA ==
+E1 = 3832 rilasci finali PULITI di dio con setdirty mai scritto, su 8 802 723 setdirty, 6 483 257 rilasci finali
+scritti e 50 679 627 rilasci finali puliti. (hash_cleanup non tocca i buffer: dentro putblk bqrelse/brelse vengono
+solo dal rilascio finale.) Perche' quasi mai un fsck sporco: il buffer da 64 KiB resta in cache col contenuto
+giusto e viene scritto per intero alla prossima modifica di un'altra catena dello stesso buffer; il danno resta solo
+se il buffer pulito esce dalla cache o se un crash arriva prima, con un'intestazione che riferisce il blocco.
+
+== ESITO corsa 3 (13:59-14:04, kernel #14, 300 s): E2 CONFERMATA ==
+E1 = 0 (nessuna riga PERSA) su 9 093 905 setdirty, 6 414 722 rilasci finali scritti, 52 396 985 rilasci finali
+puliti (denominatori come sul #13). Console: 0 panic, 0 LOR. Dopo: fsck -f rc=0 x2 (la zona guasta del giro 3012
+sovrascritta), 643/643 marcatori.

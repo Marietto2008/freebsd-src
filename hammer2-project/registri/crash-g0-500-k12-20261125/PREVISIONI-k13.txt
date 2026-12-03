@@ -1,0 +1,33 @@
+Kernel #13 (bulkfree: 10->00 solo dopo 4 intestazioni dalla fotografia precedente), previsioni scritte PRIMA
+della misura -- 25/11/2026 [claude]
+Misura: banco/g0/misura_bulkfree.sh, 600 s di crash_carico senza crash. DTrace, per ogni dispositivo (devvp):
+  H = scritture di intestazione (bufwrite 64 KiB a 0/2/4/6 GiB), d = H fra il ritorno della fotografia precedente
+  (hammer2_chain_bulksnap:return) e l'ingresso della fotografia attuale; freeok = arg3 di hammer2_bulkfree_pass.
+  Il primo passaggio di ogni dispositivo si scarta (d non e' noto dall'inizio della traccia).
+B1 (dura) nessun passaggio con freeok = 1 e d < 4 (sarebbe un riuso possibile con un'intestazione ancora valida).
+B2 (dura) nessun passaggio con freeok = 0 e d >= 5 (conteggio del kernel diverso da quello del disco). d = 4 con
+          freeok = 0 e' ammesso: il syncer puo' scrivere un'intestazione fra la decisione e la fotografia (contato a parte).
+B3 (dura) la console mostra «transition->free» > 0 in qualche passaggio: le liberazioni avvengono ancora (niente
+          volume che si riempie); «free deferred» > 0 in almeno un passaggio con freeok = 0 se ce ne sono.
+B4 (dura) nessun panic / LOR nuova; dopo: fsck -f rc=0 x2 e marcatori intatti.
+B5 (nessun valore) quota di passaggi con freeok = 0 (costo della correzione con bulkfree ogni 5 s).
+Poi: ciclo dei crash 500 giri da 3001 (il giro 2047 e' arrivato dopo 46 giri, il 422 dopo 221).
+
+== Corsa 1 (12:57-13:08): NON VALIDA per B1/B2 ==
+Il filtro delle intestazioni (64 KiB a lblkno 0/2/4/6 GiB) prendeva anche il primo blocco di ogni FILE (lblkno e'
+logico del vnode): H = 766 932, migliaia di «dynamic variable drops», 1 sola passata vista su ~120. Correzione: si
+contano solo i vnode dei dispositivi HAMMER2 (registrati alla prima fotografia di ciascuno) e dynvarsize piu' alto.
+Valido dalla console: B3 CONFERMATA (transition->free > 0, fino a 90 759); free deferred = 0 in tutte le passate
+(con questo carico le sync dell'ioctl danno sempre 4 intestazioni: B5 = 0%). B4: 0 panic/LOR.
+(Prima ancora: una corsa «vuota» con crash_carico.sh a 0 byte nella VM, effetto del destroy delle 11:59.)
+
+== Corsa 2 (13:08-13:18, filtro corretto): ESITO ==
+B1 CONFERMATA: 126 passate contate (63 per dispositivo), tutte freeok=1 con d >= 4; 0 violazioni.
+   d: min 4 (12 passate esattamente a 4: l'ioctl ha atteso il minimo), max 67.
+B2 CONFERMATA: 0 disaccordi (nessuna passata contata con freeok=0).
+B3 CONFERMATA: 127 passate su 128 con transition->free > 0.
+B4 CONFERMATA: 0 panic/LOR; fsck -f rc=0 x2; 3521/3521 marcatori (giri 2037-2046 + le due misure).
+B5: 1 passata su 128 rinviata (free deferred 37 172): la prima su h2b dopo il mount (scartata da DTrace perche'
+   prima del dispositivo), coerente col contatore che riparte da 0 al montaggio.
+Non misurato: la stessa traccia sul #12 (quante passate con d < 4 senza correzione); la prova che succedeva e' il
+giro 2047 (2-3 intestazioni fra ultimo riferimento e riuso).

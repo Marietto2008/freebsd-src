@@ -1,0 +1,79 @@
+Esito del #15 e corsa 6 di diagnosi, scritto PRIMA della corsa 6 -- 25/11/2026 [claude]
+
+== ESITO #15 (16:32-16:37, misura_ordine5.sh, 300 s) ==
+P5 SMENTITA: 97 buffer con TARDI_SYNC (riferimento #14: 13; corsa 4: 82). P6 ok: 39 scritture di flush_pinned
+(sysctl 37). P6b ok: 0 tardive fra quelle forzate. P8 parziale: 0 panic, 0 LOR, 0 errori di scrittura forzata.
+P7: sync_pmp simile al #14 (moda 64 ms-256 ms, 59 fra 1 e 2 s, 3 oltre 2 s).
+Tutte le 97 bufwrite tardive vengono da vn_fsync_buf del sync SUCCESSIVO (fsync -> vfs_sync_pmp ->
+inode_chain_flush -> xop_inode_flush -> VOP_FSYNC). Ultimi rilasci tardivi 6018, con ritardo fino a 16-63
+intestazioni (~4 s): i dio restano tenuti, ma flush_pinned ne ha scritti solo 39 -> i buffer tardivi NON erano in
+lista con SETCHECK e riferiti al momento di flush_pinned, oppure qualcos'altro.
+Anomalia dello strumento: l'istogramma di vn_fsync_buf nel sync e' VUOTO sul #15 (sul #14 300 000 campioni):
+da capire, non usato per conclusioni.
+
+== Corsa 6 (diagnosi, #15), previsioni ==
+Per ogni buffer con TARDI_SYNC stampo: pend dei 4 blocchi, scp[p] = hs+1 all'ultimo hammer2_io_setcheck sul suo
+dio (0 = mai), lastd[p] = hs all'ultimo rilascio (refs==1 all'ingresso di putblk), e conto i setcheck SYNC di
+indiretti con chain->dio == NULL.
+D1 (nessun valore, e' la domanda) per i buffer tardivi: scp = 0 (setcheck del dio mai fatto -> manca una chiamata)
+   oppure scp != 0 e lastd < hs atteso (rilasciato PRIMA dell'intestazione: allora doveva scriverlo VOP_FSYNC).
+D2 setcheck SYNC con chain->dio NULL = ? (se > 0: blocchi mai messi in lista).
+
+== ESITO corsa 6 (16:39-16:44): SOLO INDICATIVA (decine di migliaia di «dynamic variable drops») ==
+17 buffer TARDI_SYNC. Nei campioni: io_setcheck fatto per l'intestazione giusta (scp = pend); ultimo rilascio
+registrato con hs = N-1 (PRIMA dell'intestazione N), quasi sempre con SETCHECK gia' spento (sc 1). Se vero: il
+buffer era B_DELWRI prima dell'intestazione N ma VOP_FSYNC(devvp) del sync N non l'ha scritto; lo scrive il sync
+dopo. Da ripetere senza perdite prima di concludere.
+
+== Corsa 7, previsioni scritte PRIMA ==
+Come la 6 con dynvarsize 512m, senza tsc, e pinned[p] = hs+1 quando flush_pinned rilascia il suo riferimento
+(putblk dentro flush_pinned). E7 (dura) 0 drop. E8 (la domanda) per i tardivi: pinned = 0 (flush_pinned non li ha
+toccati) e ultimo rilascio con hs < N (B_DELWRI prima dell'intestazione) -> VOP_FSYNC li salta: si guarda perche'.
+
+== ESITO corsa 7 (16:46-16:51, #15): 0 drop, dati affidabili ==
+39 buffer TARDI_SYNC; 16 scritture di flush_pinned; 0 scritture non da 64K; 1 138 871 hammer2_io_setcheck.
+Tipico (buffer 0x20340000): io_setcheck a hs=175 (blocco per l'intestazione 176), flush_pinned MAI (pinned 0),
+ultimo rilascio registrato a hs=176 (DOPO l'intestazione) con SETCHECK gia' spento. Solo un ultimo rilascio
+spegne SETCHECK senza flush_pinned -> c'e' stato un ultimo rilascio (bdwrite, B_DELWRI) PRIMA dell'intestazione,
+poi il dio e' stato RIPRESO e tenuto; eppure VOP_FSYNC(devvp) del sync 176 non l'ha scritto (vn_fsync_buf con
+MNT_WAIT dovrebbe attendere un B_DELWRI bloccato): contraddizione da capire.
+
+== Corsa 8 (cronologia per buffer), previsioni ==
+Stampo gli eventi dei buffer con blocchi in attesa: io_setcheck, getblk (ritorno), putblk (refs, ultimo o no) e
+dentro putblk bdwrite/bqrelse/brelse, flush_pinned e vn_fsync_buf(devvp) del sync (inizio/fine), bufwrite,
+intestazioni. Per i tardivi ricostruisco la storia. Nessuna previsione numerica: e' una diagnosi.
+
+== ESITO corsa 8 (16:54-16:56, #15, 120 s, cronologia; 0 drop) ==
+15 TARDI. Buffer 0x26100000: S a hs=84 -> ultimo rilascio + bdwrite dopo 0,03 ms (NON tenuto) -> H 85 -> P+/F+ del
+sync dopo -> scrittura. Attorno: H 84 (6,8 ms), P+/F+ del sync A (7,25 ms), F- (8,84 ms), S di un ALTRO thread dentro
+vfs_sync_pmp DURANTE e DOPO l'fsync di A (7,4-13 ms), H 85 di A (16,7 ms), P+/F+ del sync B (17,1 ms) che scrive i
+blocchi. => DUE SYNC SI SOVRAPPONGONO; i blocchi di B appartengono all'intestazione di B (86) e B li scrive prima.
+La regola «pend = prossima intestazione» delle corse 2-8 attribuisce a A i blocchi di B: FALSI TARDI. Le cifre
+TARDI di tutte le corse (anche #14: 82, 13) sono gonfiate da questo errore di attribuzione; i guasti 3012/4047 e i
+ritardi lunghi (28-58, e 108->139 nella corsa 7) restano da spiegare con l'attribuzione giusta.
+Il parere di Opus (§2) assumeva sync serializzati: sul nostro sistema non lo sono (da verificare quali due).
+
+== Corsa 9 (attribuzione esatta per sync), previsioni scritte PRIMA ==
+Ogni hammer2_vfs_sync_pmp di primo livello riceve self->seq; setcheck SYNC -> pseq[b] = seq; un'intestazione
+scritta dal thread con seq s -> hdr[s] = hs. TARDI9 = bufwrite di p con un blocco b il cui sync ha GIA' scritto la
+sua intestazione (hdr[pseq[b]] != 0). Superati/cancellati prima dell'intestazione del loro sync: tolti.
+Stessa misura sul #15 e sul #14 (controllo).
+Q9a (dura) #15: TARDI9 = 0.   Q9b (media) #14: TARDI9 > 0 (altrimenti la misura non vede il difetto e Q9a non dice
+niente).   Q9c (nessun valore) quante intestazioni senza sync di appartenenza (scritte da thread senza seq).
+
+== ESITO corsa 9 (16:59-17:04, #15, attribuzione per sync) ==
+TARDI9 = 2 (contro le decine delle corse con l'attribuzione sbagliata): buffer 0x1a4f0000 (sync 142, intestazione
+108, scritto a 160: +52) e 0x28710000 (sync 312, intestazione 240, scritto a 343: +103). Nessun caso «ritardo 0»:
+erano tutti artefatti dell'attribuzione. 1049 sync di primo livello, 817 intestazioni, 35 263 setcheck SYNC,
+9 scritture di flush_pinned. Q9a NON confermata in senso stretto (2 > 0): due ritardi LUNGHI da spiegare (veri o
+blocchi spostati per una via che non intercetto). Q9b (controllo sul #14) NON ancora fatto.
+Smontaggio di /mnt/h2a fallito a fine corsa (Device busy): da guardare.
+
+== ESITO corsa 9 sul #14 (17:47-17:52, controllo) ==
+TARDI9 = 0 su 50 866 setcheck SYNC, 1567 sync, 1420 intestazioni. Q9b SMENTITA: con l'attribuzione giusta la misura
+NON vede scritture tardive nemmeno sul kernel SENZA la correzione A'. Quindi:
+- il 2 del #15 contro lo 0 del #14 e' rumore: la misura di 300 s non distingue i due kernel;
+- tutte le cifre «TARDI» delle corse 1-8 (anche 13 e 82 sul #14) erano gonfiate dall'attribuzione sbagliata, e su
+  quelle poggiavano il parere di Opus e il punto 5 del report per DragonFly;
+- i guasti 3012/4047 (blocco allocato nell'intestazione N-1 e mai scritto) restano VERI ma il loro meccanismo NON e'
+  dimostrato: o e' piu' raro di 1 caso ogni 5 minuti (servono corse lunghe), o e' un altro.

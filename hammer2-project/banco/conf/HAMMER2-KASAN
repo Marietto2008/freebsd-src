@@ -1,0 +1,8 @@
+#
+# HAMMER2-KASAN -- il kernel di prova HAMMER2 (GENERIC + std.debug + HAMMER2) con KASAN, per la voce
+# KASAN/KMSAN di §5.1 della brief. Stesso albero del #24; nessun'altra differenza.
+#
+include		HAMMER2
+ident		HAMMER2-KASAN
+
+options 	KASAN

@@ -1,0 +1,8 @@
+ATTENDI Hit \[Enter\]|Autoboot|OK
+TASTO  
+ATTENDI OK
+INVIA show currdev
+ATTENDI OK
+INVIA lsdev
+ATTENDI OK
+FINE

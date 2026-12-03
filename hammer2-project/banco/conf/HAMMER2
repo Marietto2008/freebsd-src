@@ -1,0 +1,8 @@
+#
+# HAMMER2 -- kernel di prova del progetto HAMMER2 radice: GENERIC del main (con std.debug: INVARIANTS, WITNESS)
+# piu' HAMMER2 compilato nel kernel, come vuole D1 per i sistemi con radice HAMMER2.
+#
+include		GENERIC
+ident		HAMMER2
+
+options 	HAMMER2

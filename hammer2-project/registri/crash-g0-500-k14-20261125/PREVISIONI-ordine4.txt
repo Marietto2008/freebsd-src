@@ -1,0 +1,30 @@
+Misura dell'ordine, corsa 4 (dal parere di Opus 25/11, §2-§3, §8), previsioni scritte PRIMA -- 25/11/2026 [claude]
+Kernel #14, 300 s di crash_carico senza crash, banco/g0/misura_ordine4.sh. Solo INDIRECT da 16 KiB, per blocco.
+Classe al setcheck (Opus §2): DESTROY = chain->flags & 0x4 (escluso); SYNC = il thread e' dentro
+hammer2_vfs_sync_pmp (pend = hs+1, esatto con un PFS per volume); ALTRO = il resto (conteggio + stack(10), non
+seguito). Restano le esclusioni di superati (chain_modify) e cancellati (delete_helper) prima dell'intestazione.
+Previsioni di Opus, fatte mie:
+P1 (dura per la decisione) TARDI di classe SYNC > 0. Se 0: meccanismo non confermato per i blocchi davvero
+   riferiti, e il 4047 va spiegato altrimenti.
+P2 le raffiche contigue «ritardo 0» sono di classe DESTROY o ALTRO (cioe' spariscono dai TARDI SYNC o quasi).
+P4 le pile dell'ultimo rilascio (hammer2_io_putblk con refs==1, lettura senza lock = indicativa) dei dio con un
+   blocco in ritardo sono sblocchi o rilasci di trattenute del frontend o di flush di altri thread; sul detentore
+   di secondi nessuna previsione (e' cio' che si misura).
+In piu': contatore delle scritture NON da 64 KiB (richiesto da Opus per i 6 lunghi), durata di vn_fsync_buf nel
+thread del sync (controprova §3), tempo setcheck -> ultimo rilascio tardivo.
+Deviazione dichiarata: P3 (INODE da 1 KiB, 64 per buffer) NON in questa corsa (in D non si possono azzerare 64
+blocchi per scrittura senza cicli); si fa dopo se P1 e' ambiguo.
+
+== ESITO corsa 4 (16:14-16:19, #14, 300 s) ==
+P1 CONFERMATA: 82 buffer con TARDI_SYNC (blocchi SYNC riferiti dall'intestazione N scritti dopo N); setcheck SYNC
+   37 778, superati 5128, cancellati 11 671, 1031 intestazioni. Le bufwrite tardive vengono da vn_fsync_buf del
+   sync SUCCESSIVO (hammer2_vfs_sync_pmp <- hammer2_fsync o <- ioctl bulkfree): il buffer era tenuto
+   all'intestazione N e rilasciato dopo.
+P2: setcheck ALTRO = 784 (tutti da hammer2_fsync -> inode_chain_flush, come detto da Opus), setcheck DESTROY = 0.
+P4 CONFERMATA: ultimi rilasci dei dio con un blocco in ritardo da hammer2_chain_unlock in xop_nresolve (lookup),
+   xop_scanlhc (create), hammer2_bulkfree_scan. 6376 ultimi rilasci tardivi; ms dal setcheck fino a >32 s;
+   intestazioni di ritardo 0 (3892), 1 (467), 4-127 (~1900), 128-255 (75).
+Scritture NON da 64 KiB: 0 (i 6 lunghi della corsa 3 non sono artefatti di cluster).
+vn_fsync_buf nel sync: quasi tutto < 2 us, coda fino a ~1 s.
+Non misurato: chi tiene a lungo (la pila e' di chi rilascia per ultimo); P3 (inode).
+Decisione: meccanismo confermato -> correzione A' di Opus (kernel #15).

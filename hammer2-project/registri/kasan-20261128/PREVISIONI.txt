@@ -1,0 +1,44 @@
+PREVISIONI prove corte sotto KASAN (scritte PRIMA, 28/11 ~21:15). Kernel HAMMER2-KASAN = albero del #24 (423f6466a)
++ options KASAN, nella VM h2prova (8 GB, 4 CPU) avviato con nextboot -k kernel.kasan; debug.kasan.panic_on_violation=1
+(ogni violazione = panic, quindi visibile in console e ferma il ciclo dei crash).
+K1 pjdfstest: 230/230 come sul #24, nessun rapporto KASAN, nessun panic.
+K2 lunghe.sh ORE=2, bulkfree ogni 15 s: fsx FINE rc=124 (scadenza) senza errori; stress2 marcus.cfg FINE rc=0;
+   bulkfree mai rc!=0; console senza panic/KASAN; umount pulito e fsck_hammer2 -f rc=0 su vtbd1 e vtbd2.
+K3 ciclo dei crash 30 giri (7001-7030) con kernel.kasan come kernel d'avvio: 30/30 puliti (montaggio dopo il crash
+   e verifica dei marcatori sotto KASAN).
+Se una previsione cade: prima si legge il rapporto KASAN (pila, indirizzo, oggetto), poi si decide; niente correzioni
+senza un riproduttore.
+ESITO 28/11 ~21:20, PRIMA ancora di pjdfstest: K1 FALSIFICATA al primo montaggio (prepara.sh -> mount_hammer2).
+panic: ASan: Invalid access, 1023-byte read ... GenericRedZone(fa); kasan_memmove <- hammer2_mount+0x342 =
+hammer2_vfsops.c:631  bcopy(fspec, devstr, MNAMELEN - 1)  [import del vendor 6bc6e1378]: copia sempre 1023 byte
+da fspec, che e' lunga len (vfs_getopt "from", stringa terminata gia' controllata). Lettura oltre il buffer
+dell'opzione a OGNI montaggio; invisibile senza KASAN. Console: k1-panic-hammer2_mount.txt.
+ESITO K1 (28/11 21:48, kernel.kasan con 09f3cfdff, sha f4397587...): pjdfstest 230/230 (0 broken, 0 failed). Console
+dal boot: nessun panic/ASan/KDB/LOR; solo i 4 avvisi WITNESS «duplicate lock of same type» (h2ch, h2ch_core,
+h2ch_fm, h2ip) che compaiono a ogni boot dal 22/11 anche senza sanitizer -> CONFERMATA.
+NOTA K2 (28/11 21:52): una prima partenza alle 21:48 girava col bulkfree ogni 60 s (nella VM lunghe.sh era il file
+vecchio + 95 byte a zero: scp arrivato subito prima del panic K1, blocchi UFS della radice non scritti); fermata dopo
+4 min e rilanciata con il file giusto (md5 872f30da...), ORE=2 PAUSA=15. Fine attesa ~23:53.
+ESITO K2 (28/11 23:53): fsx FINE rc=124, 4108019 operazioni, nessun errore; stress2 FINE rc=0; bulkfree mai rc!=0
+(ogni 15 s); console dal boot: 0 panic/ASan/KDB, 0 LOR, 0 righe d errore del bulkfree; umount pulito; fsck_hammer2 -f
+rc=0 su vtbd1 e vtbd2 -> CONFERMATA. (Sotto carico continuo, su /mnt/h2b, di nuovo «free deferred»: punto gia aperto.)
+ESITO K3 (29/11 00:29): ciclo dei crash 7001-7030 con kernel.kasan predefinito: «FINE: 30 giri senza errori», 30/30 fsck
+rc=0, 37874 verifiche di marcatori, 0 persi/rotti; 32 avvii HAMMER2-KASAN in console (30 + K1 + K2) -> CONFERMATA.
+
+PREVISIONI KMSAN (scritte prima, 29/11 ~00:31), kernel HAMMER2-KMSAN = stesso albero (09f3cfdff) + options KMSAN:
+M1 pjdfstest 230/230 senza rapporti KMSAN; M2 lunghe.sh ORE=2 PAUSA=15 come K2; M3 ciclo dei crash 30 giri (7101-7130).
+Rischio dichiarato: KMSAN puo dare falsi positivi su memoria scritta da DMA/virtio o assembly; un rapporto si legge
+(pila, origine) prima di decidere se e un errore di HAMMER2.
+ESITO M1 (29/11 00:41): pjdfstest 230/230 sotto HAMMER2-KMSAN (sha 251c7e30...), console senza panic/MSan/KDB/LOR -> CONFERMATA.
+ESITO M2 (29/11 02:43): fsx FINE rc=124, 4508253 operazioni, nessun errore; stress2 FINE rc=0 (solo le note righe
+openat: rmdir); bulkfree mai rc!=0; console dal boot KMSAN: 0 panic/MSan/KDB, 0 LOR, 0 errori bulkfree; umount pulito;
+fsck_hammer2 -f rc=0 su vtbd1 e vtbd2 -> CONFERMATA.
+ESITO M3 (29/11 03:22): ciclo dei crash 7101-7130 con kernel.kmsan predefinito: «FINE: 30 giri senza errori», 30/30 fsck
+rc=0, 42522 verifiche di marcatori, 0 persi/rotti; 31 avvii HAMMER2-KMSAN in console -> CONFERMATA.
+
+PREVISIONI sul #25 (= HAMMER2 con 09f3cfdff, senza sanitizer; scritte prima, 29/11 ~03:25):
+R1 pjdfstest 230/230; R2 ciclo dei crash 50 giri (7201-7250) puliti. (Le prove da 24 h non si ripetono: la
+correzione tocca solo la copia del nome del dispositivo al montaggio; decisione dell utente del 28/11.)
+ESITO R1 (29/11 ~03:30): pjdfstest 230/230 sul #25 (sha 1cdfaf63...), console senza panic/KDB/LOR -> CONFERMATA.
+ESITO R2 (29/11): ciclo dei crash 7201-7250 sul #25: 50/50 puliti (fsck rc=0, 55069 verifiche di marcatori, 0 persi/rotti),
+51 avvii del #25 in console (50 + R1) -> CONFERMATA.

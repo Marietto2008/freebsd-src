@@ -1,0 +1,28 @@
+PREVISIONI G1 (scritte PRIMA, 29/11 ~18:45). Radice HAMMER2: immagine radice-h2-g1.img (16 GiB, GPT, una partizione
+dragonfly-hammer2, newfs_hammer2 -L ROOT) con il world e il kernel dell'albero a 6be46d4d5 (P1: D3, D4, hammer2(4),
+fsck_hammer2 con vol@pfs). VM h2radice: bhyveload -h <cartella di boot> con loader.conf
+vfs.root.mountfrom="hammer2:/dev/vtbd0p1@ROOT", NESSUNA opzione; fstab: /dev/vtbd0p1@ROOT / hammer2 rw 1 1.
+G1a avvio: la radice si monta senza «waiting for device» oltre il normale, senza vfs.root.mountfrom.options e senza
+    root_mount_always_wait; fsck(8) controlla / al boot (rc=0); mount -p: «/dev/vtbd0p1@ROOT / hammer2».
+G1b 100 cicli di riavvio (shutdown -r dall ospite): 100/100 arrivano a ssh con la radice HAMMER2 montata rw.
+G1c mount -a idempotente: nessun doppio montaggio dopo due mount -a.
+G1d f_mntfromname canonico per la radice e per un secondo montaggio senza @.
+G1e 500 giri del ciclo dei crash con i marcatori sulla RADICE: 500/500 puliti (fsck al boot rc=0, 0 marcatori persi o
+    rotti, nessun panic). Il carico va adattato dal ciclo di G0 (marcatori su /var/... invece che su /mnt/h2a).
+Se G1a fallisce si scrive il rapporto e si chiede (regola 1).
+ESITO G1a (29/11 20:10): CONFERMATA. Console: «Trying to mount root from hammer2:/dev/vtbd0p1@ROOT []» (nessuna opzione), nessuna
+attesa del dispositivo; kenv vfs.root.mountfrom.options assente; vfs.root_mount_always_wait=0; mount -p: /dev/vtbd0p1@ROOT /
+hammer2 rw 1 1; radice scrivibile. fsck al boot: fsck_hammer2 -F -> «illegal option» (rc!=0) = per il contratto «serve
+un controllo in primo piano» -> fsck_hammer2 -p in primo piano (scansione completa, ~1,2 MB di console per avvio). Va
+bene per G1, e il lavoro sul contratto e di G3.
+Nota: il primo tentativo (20:04) usava nmdm20, che ha un lettore del progetto GTA6-XBOX dal 26/11: la console di quel boot
+e finita nel loro seriale-20261126-173304.log. g1.sh ora usa nmdm25 e rifiuta console aperte da altri.
+ESITO G1b (29/11 21:02): CONFERMATA. 100/100 cicli di riavvio (20:15:50-21:02:42), ogni volta / = /dev/vtbd0p1@ROOT
+hammer2 rw e scritto un file (100 file /g1-riavvio-* presenti), ssh dopo 22,9 s in media (max 30), console senza panic/DDB/
+utente singolo/mountroot>/LOR. Registro: registri/g1-riavvii-20261129-201519/giri.log.
+ESITO G1e (30/11 06:57): CONFERMATA. Ciclo dei crash 8001-8500 con i marcatori sulla RADICE: «FINE: 500 giri senza errori»,
+1023618 verifiche di marcatori, 0 persi, 0 rotti; fsck(8) al boot dopo ogni crash mai fallito (mai utente singolo); console
+(827 MB, g1-console-20261129-200938.log): 0 panic/KDB/db>/utente singolo/UNEXPECTED INCONSISTENCY/LOR, 0 errori del bulkfree,
+600 montaggi «Trying to mount root from hammer2:/dev/vtbd0p1@ROOT []» (1 G1a + 100 G1b + 499 G1e), 0 «waiting for device».
+Registro: registri/crash-g1-500-20261129/. Rumore senza fsx (cp -R/rm + bulkfree di / ogni 5 s), dichiarato.
+G1: a, b, c, d, e TUTTE CONFERMATE.

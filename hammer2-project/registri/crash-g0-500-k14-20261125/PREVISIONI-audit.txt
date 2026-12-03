@@ -1,0 +1,64 @@
+Kernel #16 = #14 (284ad9467) + RILEVATORE dell'ordine nel kernel (solo diagnosi), previsioni scritte PRIMA -- 25/11/2026 [claude]
+(il #15 A' e' messo da parte: git stash + rapporti/k15-Aprimo-non-provato-20261125.diff)
+
+Rilevatore: hammer2_io_audit_note() dopo ogni setcheck del flush (INDIRECT/FREEMAP, DIRENT, INODE), per thread;
+hammer2_io_audit_check() nel thread che sta per scrivere l'intestazione, dopo VOP_FSYNC(devvp): per ogni blocco
+annotato DA QUEL THREAD controlla il buffer da 64 KiB:
+  held_dirty  dio riferito e DIRTY (non B_DELWRI: VOP_FSYNC non lo vede)
+  delwri      buffer ancora B_DELWRI dopo VOP_FSYNC
+sysctl vfs.hammer2.audit_{checked,held_dirty,delwri,dropped}; prime 4 righe per intestazione in console («audit:»).
+L'attribuzione per thread evita l'errore delle corse 2-8 (sync sovrapposti).
+
+Passo 1, 300 s di carico senza crash (stesso crash_carico):
+A1 (dura) nessun panic, nessuna LOR nuova; audit_checked > 0 (il rilevatore lavora).
+A2 (nessun valore) audit_held_dirty e audit_delwri: e' la domanda. Se entrambi 0 su decine di migliaia di blocchi,
+   l'ordine blocco->intestazione e' rispettato nel caso normale e il 3012/4047 viene da altro (o e' piu' raro).
+Passo 2: ciclo dei crash da capo sul #16; a ogni guasto del tipo 3012/4047 si confronta il blocco guasto con le
+righe «audit:» della console prima del crash.
+
+== ESITO passo 1 sul #16 (18:02-18:08, 300 s) ==
+A1 CONFERMATA: 0 panic/LOR; audit_checked 1 092 627. A2: audit_held_dirty 62, audit_delwri 3406, dropped 5999.
+Righe in console (le prime 4 per intestazione, 1660): quasi tutte INODE (tipo 1), poi INDIRECT (tipo 2); per lo piu'
+buffer RILASCIATO e ancora B_DELWRI (flags B_VMIO|B_REUSE|B_DELWRI|B_CACHE), poi buffer tenuto (B_REMFREE).
+LIMITE: il controllo e' per buffer da 64 KiB (64 inode o 4 indiretti): un ALTRO blocco dello stesso buffer
+modificato dopo VOP_FSYNC lo rende di nuovo B_DELWRI/tenuto-sporco -> possibili falsi positivi.
+
+== Kernel #17 = #16 + rilettura dal DISCO dei blocchi segnalati, previsioni scritte PRIMA ==
+Per ogni blocco segnalato (XXHASH64): g_read_data dei suoi byte dal dispositivo e XXH64 contro il check registrato.
+audit_ondisk = era gia' sul disco (falso positivo del controllo per buffer); audit_missing = NON e' sul disco
+quando parte l'intestazione (violazione VERA, per blocco, senza attribuzioni).
+M1 (dura) 0 panic/LOR.  M2 (la domanda) audit_missing > 0 => l'ordine blocco->intestazione e' violato davvero
+(e il 3012/4047 ha un meccanismo dimostrato); audit_missing = 0 su migliaia di segnalati => erano tutti falsi
+positivi e la causa del 3012/4047 e' altrove.
+
+== ESITO #17 (19:21-19:26, 300 s, rilettura dal disco) ==
+M1 CONFERMATA: 0 panic/LOR.  M2 CONFERMATA: audit_missing = 3.
+audit_checked 1 088 969; segnalati per buffer 3373 (delwri 3290, held_dirty 83): riletti dal disco 3370 GIA' presenti
+(falsi positivi del controllo per buffer, come sospettato) e 3 MANCANTI: intestazione 282, tutti INDIRECT (tipo 2,
+16K) dello stesso buffer 0x42540000 (blocchi 0x42540000, 0x42544000, 0x4254c000), dio refs 0x50000001 (GOOD|DIRTY,
+1 riferimento tenuto), b_flags 0xa0001020 (B_REMFREE|B_REUSE|B_VMIO|B_CACHE, NON B_DELWRI): VOP_FSYNC non l'ha
+visto e l'intestazione e' partita con tre indiretti assenti dal disco.
+=> MECCANISMO DIMOSTRATO per blocco: dio tenuto da un altro thread, DIRTY ma non B_DELWRI, all'intestazione.
+   E' quello del parere di Opus; frequenza ~1 evento / 5 min, coerente col guasto ogni 10-45 giri.
+dropped 18 981 = annotazioni di thread che non scrivono intestazioni (copertura parziale: non controllate).
+
+== Kernel #18 = #17 + A' (il #15: flush_pinned prima di VOP_FSYNC), previsioni scritte PRIMA ==
+Corsa di 30 minuti (frequenza attesa senza correzione ~6 eventi in 30 min, Poisson):
+F1 (dura) audit_missing = 0 in 30 min (con 0 eventi attesi solo per caso con p ~ 0,25%).
+F2 (dura) 0 panic/LOR; dio_pinned_writes > 0.
+F3 (nessun valore) audit_held_dirty resta > 0 (flush_pinned scrive ma non toglie DIRTY): conta solo audit_missing.
+
+== ESITO #18 (= #17 + A') 19:29-20:00, 30 min ==
+F1 CONFERMATA: audit_missing = 0 su 5 479 572 blocchi controllati; segnalati per buffer 14 620 (delwri 14 257,
+held_dirty 363), TUTTI ritrovati sul disco rileggendoli. F2 CONFERMATA: dio_pinned_writes 63, 0 panic/LOR, 0 errori
+di scrittura forzata. dropped 86 579 (annotazioni di thread senza intestazione: non controllate).
+Limite: il riferimento senza correzione e' UN solo evento in 5 min sul #17. Controllo: #17 per 30 min, stesso carico.
+C1 (media) #17 in 30 min: audit_missing >= 2 eventi (intestazioni diverse). Se 0, il confronto non dice nulla.
+
+== ESITO controllo #17 (20:01-20:31, 30 min, senza correzione) ==
+C1 CONFERMATA: audit_missing = 17 blocchi in 7 intestazioni diverse (591, 1575, 2461, 3206, 3691, ...) su
+4 577 078 controllati; segnalati per buffer 10 992, di cui 10 975 ritrovati sul disco. Tutti i mancanti: INDIRECT
+(tipo 2) del buffer 0x8cd40000, dio tenuto e DIRTY (refs 0x50000001), buffer non B_DELWRI (0xa0001020).
+CONFRONTO: #17 7 eventi / 17 blocchi in 30 min contro #18 0 in 30 min (con controlli simili: 4,58 M e 5,48 M).
+P(0 | media 7) ~ 0,09%. => la correzione A' (scrivere i dio SETCHECK tenuti prima di VOP_FSYNC) elimina le
+violazioni dell'ordine blocco -> intestazione misurate per blocco.

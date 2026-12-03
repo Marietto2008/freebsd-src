@@ -1,0 +1,6 @@
+ATTENDI OK
+INVIA show currdev
+ATTENDI OK
+INVIA show autoboot_delay
+ATTENDI OK
+FINE
