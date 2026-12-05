@@ -13,13 +13,16 @@
  * (pmap_extract) -> HPA, e installando una foglia shadow con permessi
  * EPT12 ∩ EPT01. Lo shadow EPTP (radice) diventa l'EPTP di VMCS02.
  *
- * ⚠⚠ NON COLLAUDATO SU HARDWARE. E' il codice a piu' alto rischio del
- * progetto: un errore qui corrompe in silenzio la memoria del guest annidato.
- * Va validato per primo con i test [ept] di kvm-unit-tests (T2.7 "Fatto
- * quando") e con un L1 reale. Limiti dichiarati: solo pagine 4K nello shadow
- * (le large page di EPT12 si rispecchiano a 4K per l'indirizzo in fault);
- * memtype WB per la RAM; il caso EPT01-miss (RAM non residente o MMIO, §6.7.4)
- * per ora si riflette all'L1 come EPT violation invece di fare vm_fault/MMIO.
+ * Stato al 28/11/2026: ha girato sull'hardware nelle campagne di ottobre e
+ * novembre (un i9-9900K; L1 FreeBSD, Linux/KVM e Hyper-V/WSL2) e con i test
+ * VMX di kvm-unit-tests adattati a bhyve. Resta il codice a piu' alto rischio
+ * del progetto: un errore qui corrompe in silenzio la memoria del guest
+ * annidato, e non ha avuto ne' revisione umana ne' fuzzing (SECURITY.md in
+ * github.com/Marietto2008/bhyve-nested-strumenti). Limiti: solo foglie 4K
+ * nello shadow (le large page di EPT12 si rispecchiano a 4K per l'indirizzo
+ * in fault). Memtype e IPAT delle foglie RAM vengono dall'EPT12, salvo con
+ * vm.pmap.ept_ipat=1 (WB+IPAT forzati); l'MMIO e' gestito (BAR in passthrough
+ * portate nell'EPT01 con vm_fault, MMIO emulato dall'L0 o dall'L1).
  */
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -33,6 +36,7 @@
 #include <vm/vm.h>
 #include <vm/vm_extern.h>
 #include <vm/vm_param.h>
+#include <vm/vm_page.h>
 #include <vm/pmap.h>
 #include <vm/vm_map.h>
 #include <machine/clock.h>	/* tsc_freq (parere #41 §6) */
@@ -317,23 +321,40 @@ vmx_vept_ad_policy(void)
 	return (nested_ept_ad != 0 && ept_ad_bits_enabled());
 }
 
-/* Pagina di tabella shadow (puo' dormire) e suo rilascio, con il conto. */
+/*
+ * Pagina di tabella shadow (puo' dormire) e suo rilascio, con il conto.
+ *
+ * Una pagina fisica usata attraverso la mappa diretta, come le tabelle di
+ * pmap: le tabelle figlie si ritrovano dall'indirizzo fisico scritto
+ * nell'EPT (PHYS_TO_DMAP) e con quel puntatore si liberano, quindi il
+ * puntatore della pagina DEVE essere l'indirizzo della mappa diretta.
+ * Prima era malloc_aligned(): su amd64 UMA da' di solito pagine della
+ * mappa diretta e funzionava per caso; con KASAN (UMA su KVA del kernel)
+ * free() riceveva l'alias DMAP: «Unaligned free ... malloc-4096» in
+ * vept_free_level, dall'INVEPT di un L2 (29/11/2026, L1 NESTED-KASAN).
+ */
 static uint64_t *
 vept_page_alloc(void)
 {
+	vm_page_t pg;
 	u_long m;
 
 	m = atomic_fetchadd_long(&vept_shadow_pages, 1) + 1;
 	if (m > vept_shadow_pages_high)
 		vept_shadow_pages_high = m;		/* indicativo */
-	return (malloc_aligned(PAGE_SIZE, PAGE_SIZE, M_VMX_VEPT,
-	    M_WAITOK | M_ZERO));
+	pg = vm_page_alloc_noobj(VM_ALLOC_WIRED | VM_ALLOC_ZERO |
+	    VM_ALLOC_WAITOK);
+	return ((uint64_t *)PHYS_TO_DMAP(VM_PAGE_TO_PHYS(pg)));
 }
 
 static void
 vept_page_free(uint64_t *p)
 {
-	free(p, M_VMX_VEPT);
+	vm_page_t pg;
+
+	pg = PHYS_TO_VM_PAGE(DMAP_TO_PHYS((vm_offset_t)p));
+	vm_page_unwire_noq(pg);
+	vm_page_free(pg);
 	atomic_subtract_long(&vept_shadow_pages, 1);
 }
 

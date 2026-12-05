@@ -1,0 +1,9 @@
+The reports and data under docs/ are licensed under the Creative Commons
+Attribution 4.0 International license (CC BY 4.0):
+https://creativecommons.org/licenses/by/4.0/legalcode
+
+Copyright (c) 2026, Marietto.
+Attribution: "Marietto, vmm nested VMX reports (github.com/Marietto2008/freebsd-src, branch vmm-nested-16)".
+
+Quoted third-party text (for example kernel messages and source excerpts) keeps its own license.
+The code under tools/nested is BSD-2-Clause, see tools/nested/LICENSE.
