@@ -3210,9 +3210,36 @@ static const struct { uint32_t enc; uint32_t fl; } shv_fields[] = {
 	{ VMCS_EXIT_INSTRUCTION_INFO, 0 },
 	{ VMCS_GUEST_LINEAR_ADDRESS, 0 },
 	{ VMCS_GUEST_PHYSICAL_ADDRESS, 0 },	/* 64 bit: anche HIGH nella bitmap */
+	/*
+	 * 19/11/2026 (claude, misura campi-vmread.d con Windows 11 + Hyper-V + WSL2, 90 s): stato guest che l'L1
+	 * LEGGE molto e scrive quasi mai. RO (fase 2 del parere #44: stato guest prima dei controlli): le letture le
+	 * serve l'hardware, le scritture dell'L1 escono come prima e marcano la copia (shvmcs_mark); L0 resta il solo
+	 * scrittore nel VMCS12, quindi la guardia dei RW non c'entra. Letture uscite in 90 s: CR3 1.080.265,
+	 * CS sel/limit/base 133.317 ciascuno, CR0/CR4/RSP ~66.800, altri selettori e basi 66.663 ciascuno.
+	 * Restano fuori (posti finiti, SHV_N <= 32): limiti e AR degli altri segmenti (66.663 ciascuno), DR7
+	 * (713.673, parere #44 §2.2: semantica da verificare) e i controlli (ENTRY_INTR_INFO, PROC_BASED: fase 3).
+	 */
+	{ VMCS_GUEST_CR3, 0 },
+	{ VMCS_GUEST_CR0, 0 },
+	{ VMCS_GUEST_CR4, 0 },
+	{ VMCS_GUEST_RSP, 0 },
+	{ VMCS_GUEST_CS_SELECTOR, 0 },
+	{ VMCS_GUEST_CS_LIMIT, 0 },
+	{ VMCS_GUEST_CS_BASE, 0 },
+	{ VMCS_GUEST_ES_SELECTOR, 0 },
+	{ VMCS_GUEST_SS_SELECTOR, 0 },
+	{ VMCS_GUEST_DS_SELECTOR, 0 },
+	{ VMCS_GUEST_FS_SELECTOR, 0 },
+	{ VMCS_GUEST_GS_SELECTOR, 0 },
+	{ VMCS_GUEST_ES_BASE, 0 },
+	{ VMCS_GUEST_SS_BASE, 0 },
+	{ VMCS_GUEST_DS_BASE, 0 },
+	{ VMCS_GUEST_FS_BASE, 0 },
+	{ VMCS_GUEST_GS_BASE, 0 },
 };
 #define	SHV_N		nitems(shv_fields)
-#define	SHV_ALL		((1U << SHV_N) - 1)
+/* 19/11: calcolato a 64 bit, con 32 campi (1U << 32) non e' definito */
+#define	SHV_ALL		((uint32_t)((1ULL << SHV_N) - 1))
 CTASSERT(SHV_N <= 32);
 static uint32_t shv_rw_mask;		/* bit dei campi RW in shv_fields */
 static uint8_t *shv_rbm, *shv_wbm;	/* bitmap VMREAD/VMWRITE: 1 = esce */
@@ -3713,6 +3740,64 @@ nested_vmwrite(struct vmx_vcpu *vcpu)
 done:
 	nested_advance_rip(vcpu);
 	return (0);
+}
+
+/*
+ * claude 19/11/2026: percorso rapido delle VMREAD/VMWRITE dell'L1 con operando
+ * REGISTRO, emulate dentro vmx_run (vCPU RUNNING su questa CPU, VMCS01 corrente,
+ * sezione critica di vm_run) invece che nello slow path. Idea di D61709 (Wanpeng
+ * Qian, reviews.freebsd.org), riscritta sul nostro codice. Prima ognuna usciva da
+ * vmx_run: VMCLEAR dello shadow e del VMCS01, vm_run, slow path, VMPTRLD e copia
+ * nello shadow al rientro (~2 us fissi, 2,4 M VMREAD + 2,4 M VMWRITE in 100 s nel
+ * carico WSL, ~100 per IPI dell'L2 sotto Hyper-V).
+ * Perche' e' sicuro qui: con operando registro nested_vmread/nested_vmwrite
+ * toccano solo il VMCS12 in memoria e i registri dell'L1; i registri passano da
+ * vm_get_register/vm_set_register, che a vCPU RUNNING su questa CPU leggono e
+ * scrivono il VMCS corrente senza VMPTRLD (vmcs_getreg/vmcs_setreg); il controllo
+ * del campo (nested_field_ok) fa al piu' un VMREAD sul VMCS corrente. Nessun lock
+ * ne' sonno. Restano allo slow path: operando in memoria (vm_gpa_hold puo'
+ * dormire), uscite di L2, VMX spenta o CPL > 0 (eccezioni: le inietta lo slow
+ * path come prima), gli amplificatori diagnostici (spostano il thread) e ogni
+ * lavoro in sospeso dello slow path.
+ * Il RIP: le due funzioni lo avanzano gia' nel VMCS; vmx_exit_process, per le
+ * uscite HANDLED, lo avanza ancora di inst_length: qui inst_length = 0 e
+ * vmexit->rip = il RIP nuovo. hw.vmm.vmx.nested_insn_fast: 0 = slow path come
+ * prima, 1 = percorso rapido; letto a ogni uscita (A/B a caldo).
+ */
+static int nested_insn_fast = 0;
+SYSCTL_INT(_hw_vmm_vmx, OID_AUTO, nested_insn_fast, CTLFLAG_RWTUN,
+    &nested_insn_fast, 0,
+    "nested: VMREAD/VMWRITE dell'L1 con operando registro emulate dentro vmx_run (0 = slow path)");
+NESTED_CTR(nested_insn_fast_vmread, "nested: VMREAD dell'L1 emulate nel percorso rapido");
+NESTED_CTR(nested_insn_fast_vmwrite, "nested: VMWRITE dell'L1 emulate nel percorso rapido");
+
+bool
+vmx_nested_insn_fast(struct vmx_vcpu *vcpu, struct vm_exit *vmexit,
+    uint32_t reason)
+{
+	struct vmx_nested *n = vcpu->nested;
+
+	if (nested_insn_fast == 0 ||
+	    (reason != EXIT_REASON_VMREAD && reason != EXIT_REASON_VMWRITE))
+		return (false);
+	if (n->in_l2 || !n->vmxon || n->exit_paging.cpl != 0 ||
+	    (n->exit_insn_info & (1U << 10)) == 0)
+		return (false);
+	if (n->restart_only || n->ept_pending || n->emu_viol ||
+	    n->diag_pf_pending || n->mk_ret != 0 || n->mk_armato3 ||
+	    n->mk2_ret != 0 || n->mk2_ep || nested_diag_mk_modo != 0 ||
+	    nested_diag_mk2 != 0 || nested_diag_pfrec != 0)
+		return (false);
+	if (reason == EXIT_REASON_VMREAD) {
+		(void)nested_vmread(vcpu);
+		atomic_add_long(&nested_insn_fast_vmread, 1);
+	} else {
+		(void)nested_vmwrite(vcpu);
+		atomic_add_long(&nested_insn_fast_vmwrite, 1);
+	}
+	vmexit->inst_length = 0;
+	vmexit->rip = vmcs_read(VMCS_GUEST_RIP);
+	return (true);
 }
 
 

@@ -582,7 +582,13 @@ exit1(struct thread *td, int rval, int signo)
 			 * Traced processes are killed by default
 			 * since their existence means someone is
 			 * screwing up.
+			 *
+			 * Clear P_TRACED before reparenting q, as
+			 * PT_DETACH does.  Otherwise proc_reparent()
+			 * links q onto our orphan list, and does not
+			 * re-enable waitpid(2) for it.
 			 */
+			q->p_flag &= ~P_TRACED;
 			t = proc_realparent(q);
 			if (t == p) {
 				proc_reparent(q, q->p_reaper, true);
@@ -591,14 +597,6 @@ exit1(struct thread *td, int rval, int signo)
 				proc_reparent(q, t, true);
 				PROC_UNLOCK(t);
 			}
-			/*
-			 * Since q was found on our children list, the
-			 * proc_reparent() call moved q to the orphan
-			 * list due to present P_TRACED flag. Clear
-			 * orphan link for q now while q is locked.
-			 */
-			proc_clear_orphan(q);
-			q->p_flag &= ~P_TRACED;
 			q->p_flag2 &= ~P2_PTRACE_FSTP;
 			q->p_ptevents = 0;
 			p->p_xthread = NULL;
@@ -899,67 +897,77 @@ owait(struct thread *td, struct owait_args *uap __unused)
 int
 sys_wait4(struct thread *td, struct wait4_args *uap)
 {
+	return (kern_wait4(td, uap->pid, uap->status, uap->options,
+	    uap->rusage));
+}
+
+int
+kern_wait4(struct thread *td, int pid, int *statusp, int options,
+    struct rusage *rusage)
+{
 	struct rusage ru, *rup;
 	int error, status;
 
-	if (uap->rusage != NULL)
+	if (rusage != NULL)
 		rup = &ru;
 	else
 		rup = NULL;
-	error = kern_wait(td, uap->pid, &status, uap->options, rup);
-	if (uap->status != NULL && error == 0 && td->td_retval[0] != 0)
-		error = copyout(&status, uap->status, sizeof(status));
-	if (uap->rusage != NULL && error == 0 && td->td_retval[0] != 0)
-		error = copyout(&ru, uap->rusage, sizeof(struct rusage));
+	error = kern_wait(td, pid, &status, options, rup);
+	if (statusp != NULL && error == 0 && td->td_retval[0] != 0)
+		error = copyout(&status, statusp, sizeof(status));
+	if (rusage != NULL && error == 0 && td->td_retval[0] != 0)
+		error = copyout(&ru, rusage, sizeof(struct rusage));
 	return (error);
 }
 
 int
 sys_wait6(struct thread *td, struct wait6_args *uap)
 {
-	struct __wrusage wru, *wrup;
 	siginfo_t si, *sip;
-	idtype_t idtype;
-	id_t id;
-	int error, status;
-
-	idtype = uap->idtype;
-	id = uap->id;
-
-	if (uap->wrusage != NULL)
-		wrup = &wru;
-	else
-		wrup = NULL;
+	int error;
 
 	if (uap->info != NULL) {
 		sip = &si;
 		bzero(sip, sizeof(*sip));
 	} else
 		sip = NULL;
-
-	/*
-	 *  We expect all callers of wait6() to know about WEXITED and
-	 *  WTRAPPED.
-	 */
-	error = kern_wait6(td, idtype, id, &status, uap->options, wrup, sip);
-
-	if (uap->status != NULL && error == 0 && td->td_retval[0] != 0)
-		error = copyout(&status, uap->status, sizeof(status));
-	if (uap->wrusage != NULL && error == 0 && td->td_retval[0] != 0)
-		error = copyout(&wru, uap->wrusage, sizeof(wru));
+	error = user_wait6(td, uap->idtype, uap->id, uap->status, uap->options,
+	    uap->wrusage, sip);
 	if (uap->info != NULL && error == 0)
 		error = copyout(&si, uap->info, sizeof(si));
 	return (error);
 }
 
 int
-sys_pdwait(struct thread *td, struct pdwait_args *uap)
+user_wait6(struct thread *td, idtype_t idtype, id_t id, int *statusp,
+    int options, struct __wrusage *wrusage, siginfo_t *sip)
 {
 	struct __wrusage wru, *wrup;
-	siginfo_t si, *sip;
 	int error, status;
 
-	wrup = uap->wrusage != NULL ? &wru : NULL;
+	if (wrusage != NULL)
+		wrup = &wru;
+	else
+		wrup = NULL;
+
+	/*
+	 *  We expect all callers of wait6() to know about WEXITED and
+	 *  WTRAPPED.
+	 */
+	error = kern_wait6(td, idtype, id, &status, options, wrup, sip);
+
+	if (statusp != NULL && error == 0 && td->td_retval[0] != 0)
+		error = copyout(&status, statusp, sizeof(status));
+	if (wrusage != NULL && error == 0 && td->td_retval[0] != 0)
+		error = copyout(&wru, wrusage, sizeof(wru));
+	return (error);
+}
+
+int
+sys_pdwait(struct thread *td, struct pdwait_args *uap)
+{
+	siginfo_t si, *sip;
+	int error;
 
 	if (uap->info != NULL) {
 		sip = &si;
@@ -967,15 +975,28 @@ sys_pdwait(struct thread *td, struct pdwait_args *uap)
 	} else {
 		sip = NULL;
 	}
-
-	error = kern_pdwait(td, uap->fd, &status, uap->options, wrup, sip);
-
-	if (uap->status != NULL && error == 0)
-		error = copyout(&status, uap->status, sizeof(status));
-	if (uap->wrusage != NULL && error == 0)
-		error = copyout(&wru, uap->wrusage, sizeof(wru));
+	error = user_pdwait(td, uap->fd, uap->status, uap->options,
+	    uap->wrusage, sip);
 	if (uap->info != NULL && error == 0)
 		error = copyout(&si, uap->info, sizeof(si));
+	return (error);
+}
+
+int
+user_pdwait(struct thread *td, int fd, int *statusp, int options,
+    struct __wrusage *wrusage, siginfo_t *sip)
+{
+	struct __wrusage wru, *wrup;
+	int error, status;
+
+	wrup = wrusage != NULL ? &wru : NULL;
+
+	error = kern_pdwait(td, fd, &status, options, wrup, sip);
+
+	if (statusp != NULL && error == 0)
+		error = copyout(&status, statusp, sizeof(status));
+	if (wrusage != NULL && error == 0)
+		error = copyout(&wru, wrusage, sizeof(wru));
 	return (error);
 }
 
@@ -989,6 +1010,7 @@ proc_reap(struct thread *td, struct proc *p, int *status, int options,
     int zombieref)
 {
 	struct proc *q, *t;
+	bool debugger;
 
 	sx_assert(&proctree_lock, SA_XLOCKED);
 	PROC_LOCK_ASSERT(p, MA_OWNED);
@@ -1010,24 +1032,37 @@ proc_reap(struct thread *td, struct proc *p, int *status, int options,
 		return;
 	}
 
-	p->p_zombieref &= ~zombieref;
-	if ((p->p_zombieref & PZOMBIEREF_REFMASK) != 0) {
-		sx_xunlock(&proctree_lock);
-		PROC_UNLOCK(p);
-		return;
+	/*
+	 * A debugger waiting for a child it got via a ptrace 'attach'
+	 * holds none of the child's zombie references.  Do not drop
+	 * any, and give the child back to the old parent below.
+	 */
+	t = proc_realparent(p);
+	debugger = zombieref == PZOMBIEREF_PARENT && p->p_pptr == q &&
+	    t != q;
+	if (!debugger) {
+		p->p_zombieref &= ~zombieref;
+		if ((p->p_zombieref & PZOMBIEREF_REFMASK) != 0) {
+			sx_xunlock(&proctree_lock);
+			PROC_UNLOCK(p);
+			return;
+		}
 	}
 
-	PROC_LOCK(q);
+	/*
+	 * p_ksi is only queued to the parent, which is not the caller
+	 * when another process closes the last process descriptor.
+	 */
+	PROC_LOCK(p->p_pptr);
 	sigqueue_take(p->p_ksi);
-	PROC_UNLOCK(q);
+	PROC_UNLOCK(p->p_pptr);
 
 	/*
 	 * If we got the child via a ptrace 'attach', we need to give it back
 	 * to the old parent.
 	 */
-	if (p->p_oppid != p->p_pptr->p_pid) {
+	if (t != p->p_pptr) {
 		PROC_UNLOCK(p);
-		t = proc_realparent(p);
 		PROC_LOCK(t);
 		PROC_LOCK(p);
 		CTR2(KTR_PTRACE,
@@ -1062,6 +1097,16 @@ proc_reap(struct thread *td, struct proc *p, int *status, int options,
 		procdesc_reap(p);
 	else
 		proc_id_clear(PROC_ID_PID, p->p_pid);
+
+	/*
+	 * Account the child to its parent, which is not the caller
+	 * when another process closes the last process descriptor.
+	 * The proctree_lock keeps the parent from being reaped.
+	 */
+	t = p->p_pptr;
+	PROC_LOCK(t);
+	ruadd(&t->p_stats->p_cru, &t->p_crux, &p->p_ru, &p->p_rux);
+	PROC_UNLOCK(t);
 	sx_xunlock(&proctree_lock);
 
 	PROC_LOCK(p);
@@ -1077,10 +1122,6 @@ proc_reap(struct thread *td, struct proc *p, int *status, int options,
 	 * is unnecessary.
 	 */
 	p->p_xexit = p->p_xsig = 0;		/* XXX: why? */
-
-	PROC_LOCK(q);
-	ruadd(&q->p_stats->p_cru, &q->p_crux, &p->p_ru, &p->p_rux);
-	PROC_UNLOCK(q);
 
 	/*
 	 * Destroy resource accounting information associated with the process.
@@ -1188,6 +1229,23 @@ wait_fill_wrusage(struct proc *p, struct __wrusage *wrusage)
 	calccru(p, &rup->ru_utime, &rup->ru_stime);
 }
 
+/*
+ * Is the waiter the debugger of p?  exit1() clears P_TRACED of the
+ * exiting process, so for a zombie, rely on the debugger not being
+ * the real parent.
+ */
+static bool
+proc_waiter_is_debugger(struct thread *td, struct proc *p)
+{
+	sx_assert(&proctree_lock, SA_XLOCKED);
+	PROC_LOCK_ASSERT(p, MA_OWNED);
+	if (p->p_pptr != td->td_proc)
+		return (false);
+	if ((p->p_flag & P_TRACED) != 0)
+		return (true);
+	return (p->p_state == PRS_ZOMBIE && proc_realparent(p) != td->td_proc);
+}
+
 static int
 proc_to_reap(struct thread *td, struct proc *p, idtype_t idtype, id_t id,
     int *status, int options, struct __wrusage *wrusage, siginfo_t *siginfo,
@@ -1200,7 +1258,7 @@ proc_to_reap(struct thread *td, struct proc *p, idtype_t idtype, id_t id,
 	switch (idtype) {
 	case P_ALL:
 		if ((p->p_zombieref & PZOMBIEREF_PARENT) != 0 ||
-		   (p->p_pptr == td->td_proc && (p->p_flag & P_TRACED) != 0)) {
+		    proc_waiter_is_debugger(td, p)) {
 			break;
 		}
 
@@ -1256,7 +1314,7 @@ proc_to_reap(struct thread *td, struct proc *p, idtype_t idtype, id_t id,
 	    ((options & WEXITED) == 0 && p->p_state == PRS_ZOMBIE) ||
 	    /* waitpid() is disabled and waiter is not the debugger */
 	    ((p->p_zombieref & PZOMBIEREF_PARENT) == 0 &&
-	    (p->p_pptr != td->td_proc || (p->p_flag & P_TRACED) == 0))) {
+	    !proc_waiter_is_debugger(td, p))) {
 		PROC_UNLOCK(p);
 		return (0);
 	}

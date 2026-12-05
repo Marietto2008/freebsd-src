@@ -634,6 +634,7 @@ eschan_setfragments(kobj_t obj, void *data, uint32_t blksz, uint32_t blkcnt)
 {
 	struct es_chinfo *ch = data;
 	struct es_info *es = ch->parent;
+	int error;
 
 	blksz &= ES_BLK_ALIGN;
 
@@ -657,9 +658,11 @@ eschan_setfragments(kobj_t obj, void *data, uint32_t blksz, uint32_t blkcnt)
 
 	if ((ch->buffer->blksz != blksz ||
 	    ch->buffer->blkcnt != blkcnt) &&
-	    sndbuf_resize(ch->buffer, blkcnt, blksz) != 0)
+	    (error = sndbuf_resize(ch->buffer, blkcnt, blksz)) != 0) {
 		device_printf(es->dev, "%s: failed blksz=%u blkcnt=%u\n",
 		    __func__, blksz, blkcnt);
+		return (error);
+	}
 
 	ch->bufsz = ch->buffer->bufsize;
 	ch->blksz = ch->buffer->blksz;
@@ -674,7 +677,8 @@ eschan_setblocksize(kobj_t obj, void *data, uint32_t blksz)
 	struct es_chinfo *ch = data;
 	struct es_info *es = ch->parent;
 
-	eschan_setfragments(obj, data, blksz, es->blkcnt);
+	if (eschan_setfragments(obj, data, blksz, es->blkcnt) != 0)
+		return (0);
 
 	return (ch->blksz);
 }
@@ -1533,23 +1537,23 @@ sysctl_es137x_single_pcm_mixer(SYSCTL_HANDLER_ARGS)
 		return (EINVAL);
 	if (val == set)
 		return (0);
-	PCM_ACQUIRE_QUICK(d);
+	PCM_ACQUIRE(d);
 	m = d->mixer;
 	if (m == NULL) {
-		PCM_RELEASE_QUICK(d);
+		PCM_RELEASE(d);
 		return (ENODEV);
 	}
 	level = mix_get(m, SOUND_MIXER_PCM);
 	recsrc = mix_getrecsrc(m);
 	if (level < 0 || recsrc < 0) {
-		PCM_RELEASE_QUICK(d);
+		PCM_RELEASE(d);
 		return (ENXIO);
 	}
 
 	ES_LOCK(es);
 	if (es->ctrl & (CTRL_ADC_EN | CTRL_DAC1_EN | CTRL_DAC2_EN)) {
 		ES_UNLOCK(es);
-		PCM_RELEASE_QUICK(d);
+		PCM_RELEASE(d);
 		return (EBUSY);
 	}
 	if (val)
@@ -1579,7 +1583,7 @@ sysctl_es137x_single_pcm_mixer(SYSCTL_HANDLER_ARGS)
 			err = mix_setrecsrc(m, recsrc);
 	}
 
-	PCM_RELEASE_QUICK(d);
+	PCM_RELEASE(d);
 
 	return (err);
 }

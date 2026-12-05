@@ -1531,16 +1531,14 @@ do {									\
 			goto pullup_failed;				\
 		(_p) = (__typeof(_p))((char *)args->mem + hlen + ehlen);\
 	} else {							\
-		if (__predict_false(m->m_len < _max)) {			\
-			args->m = m = m_pullup(m, _max);		\
-			if (m == NULL)					\
-				goto pullup_failed;			\
-			if (eh != NULL) {				\
-				eh = mtod(m, struct ether_header *);	\
-				ip = (struct ip *)(eh + 1);		\
-			} else						\
-				ip = mtod(m, struct ip *);		\
-		}							\
+		args->m = m = m_pullup(m, _max);			\
+		if (__predict_false((m == NULL)))			\
+			goto pullup_failed;				\
+		if (eh != NULL) {					\
+			eh = mtod(m, struct ether_header *);		\
+			ip = (struct ip *)(eh + 1);			\
+		} else							\
+			ip = mtod(m, struct ip *);			\
 		(_p) = (__typeof(_p))(mtod(m, char *) + hlen + ehlen);	\
 	}								\
 } while (0)
@@ -3584,7 +3582,7 @@ sysctl_ipfw_tables_sets(SYSCTL_HANDLER_ARGS)
  * Stuff that must be initialised only on boot or module load
  */
 static void
-ipfw_init(void *dummy __unused)
+ipfw_init(void)
 {
 	/*
  	 * Only print out this stuff the first time around,
@@ -3633,7 +3631,9 @@ ipfw_init(void *dummy __unused)
 }
 
 /*
- * Called for the removal of the last instance only on module unload.
+ * Global teardown on module unload.  kldunload runs the SYSUNINITs after
+ * MOD_UNLOAD, highest order first: this one at SI_ORDER_FIRST runs once
+ * vnet_ipfw_uninit() at SI_ORDER_SECOND is done with every vnet.
  */
 static void
 ipfw_destroy(void *dummy __unused)
@@ -3644,6 +3644,8 @@ ipfw_destroy(void *dummy __unused)
 	ipfw_destroy_obj_rewriter();
 	printf("IP firewall unloaded\n");
 }
+SYSUNINIT(ipfw_destroy, SI_SUB_PROTO_FIREWALL, SI_ORDER_FIRST, ipfw_destroy,
+    NULL);
 
 /*
  * Stuff that must be initialized for every instance
@@ -3748,9 +3750,10 @@ vnet_ipfw_uninit(const void *unused)
 
 	last = IS_DEFAULT_VNET(curvnet) ? 1 : 0;
 
-	IPFW_UH_WLOCK(chain);
+	/* Drain dyn_tick() before taking the lock: it takes it, too. */
+	ipfw_dyn_uninit(0);
 
-	ipfw_dyn_uninit(0);	/* run the callout_drain */
+	IPFW_UH_WLOCK(chain);
 
 	reap = NULL;
 	for (i = 0; i < chain->n_rules; i++)
@@ -3771,39 +3774,19 @@ vnet_ipfw_uninit(const void *unused)
 	return (0);
 }
 
-/*
- * Module event handler.
- * In general we have the choice of handling most of these events by the
- * event handler or by the (VNET_)SYS(UN)INIT handlers. I have chosen to
- * use the SYSINIT handlers as they are more capable of expressing the
- * flow of control during module and vnet operations, so this is just
- * a skeleton. Note there is no SYSINIT equivalent of the module
- * SHUTDOWN handler, but we don't have anything to do in that case anyhow.
- */
 static int
 ipfw_modevent(module_t mod, int type, void *unused)
 {
-	int err = 0;
-
 	switch (type) {
 	case MOD_LOAD:
-		/* Called once at module load or
-	 	 * system boot if compiled in. */
-		break;
-	case MOD_QUIESCE:
-		/* Called before unload. May veto unloading. */
+		ipfw_init();
 		break;
 	case MOD_UNLOAD:
-		/* Called during unload. */
-		break;
-	case MOD_SHUTDOWN:
-		/* Called during system shutdown. */
-		break;
-	default:
-		err = EOPNOTSUPP;
+		/* ipfw_destroy() runs later, from its SYSUNINIT. */
 		break;
 	}
-	return err;
+
+	return (0);
 }
 
 static moduledata_t ipfwmod = {
@@ -3812,13 +3795,7 @@ static moduledata_t ipfwmod = {
 	0
 };
 
-/* Define startup order. */
-#define	IPFW_SI_SUB_FIREWALL	SI_SUB_PROTO_FIREWALL
-#define	IPFW_MODEVENT_ORDER	(SI_ORDER_ANY - 255) /* On boot slot in here. */
-#define	IPFW_MODULE_ORDER	(IPFW_MODEVENT_ORDER + 1) /* A little later. */
-#define	IPFW_VNET_ORDER		(IPFW_MODEVENT_ORDER + 2) /* Later still. */
-
-DECLARE_MODULE(ipfw, ipfwmod, IPFW_SI_SUB_FIREWALL, IPFW_MODEVENT_ORDER);
+DECLARE_MODULE(ipfw, ipfwmod, SI_SUB_PROTO_FIREWALL, SI_ORDER_FIRST);
 FEATURE(ipfw_ctl3, "ipfw new sockopt calls");
 MODULE_VERSION(ipfw, 3);
 /* should declare some dependencies here */
@@ -3827,19 +3804,7 @@ MODULE_VERSION(ipfw, 3);
  * Starting up. Done in order after ipfwmod() has been called.
  * VNET_SYSINIT is also called for each existing vnet and each new vnet.
  */
-SYSINIT(ipfw_init, IPFW_SI_SUB_FIREWALL, IPFW_MODULE_ORDER,
-	    ipfw_init, NULL);
-VNET_SYSINIT(vnet_ipfw_init, IPFW_SI_SUB_FIREWALL, IPFW_VNET_ORDER,
-	    vnet_ipfw_init, NULL);
-
-/*
- * Closing up shop. These are done in REVERSE ORDER, but still
- * after ipfwmod() has been called. Not called on reboot.
- * VNET_SYSUNINIT is also called for each exiting vnet as it exits.
- * or when the module is unloaded.
- */
-SYSUNINIT(ipfw_destroy, IPFW_SI_SUB_FIREWALL, IPFW_MODULE_ORDER,
-	    ipfw_destroy, NULL);
-VNET_SYSUNINIT(vnet_ipfw_uninit, IPFW_SI_SUB_FIREWALL, IPFW_VNET_ORDER,
-	    vnet_ipfw_uninit, NULL);
-/* end of file */
+VNET_SYSINIT(vnet_ipfw_init, SI_SUB_PROTO_FIREWALL, SI_ORDER_SECOND,
+    vnet_ipfw_init, NULL);
+VNET_SYSUNINIT(vnet_ipfw_uninit, SI_SUB_PROTO_FIREWALL, SI_ORDER_SECOND,
+    vnet_ipfw_uninit, NULL);

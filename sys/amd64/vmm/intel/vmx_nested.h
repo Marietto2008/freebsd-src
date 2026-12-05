@@ -731,6 +731,8 @@ void	nested_stats_flush(struct vmx_vcpu *vcpu);
 
 int	vmx_nested_init(struct vmx_vcpu *vcpu);
 int	vmx_nested_exit(void *vcpui);
+bool	vmx_nested_insn_fast(struct vmx_vcpu *vcpu, struct vm_exit *vmexit,
+	    uint32_t reason);
 void	nested_vmx_result(struct vmx_vcpu *vcpu, int errnum);
 void	nested_vmfail_invalid(struct vmx_vcpu *vcpu);
 /* Eventi dell'L1 da consegnare prima di rientrare in L2 (vmx_run). */

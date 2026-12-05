@@ -294,6 +294,7 @@ SUBDIR=	\
 	${_netgraph} \
 	${_nfe} \
 	nfscl \
+	${_nfsclrdma} \
 	nfscommon \
 	nfsd \
 	nfslockd \
@@ -547,7 +548,7 @@ SUBDIR+=	fdt
 
 # Linuxulator
 .if ${MACHINE_CPUARCH} == "aarch64" || ${MACHINE_CPUARCH} == "amd64" || \
-    ${MACHINE_CPUARCH} == "i386"
+    ${MACHINE_CPUARCH} == "i386" || ${MACHINE_ARCH:Mpowerpc64*}
 SUBDIR+=	linprocfs
 SUBDIR+=	linsysfs
 SUBDIR+=	linux_ntsync
@@ -555,7 +556,7 @@ SUBDIR+=	linux_ntsync
 .if ${MACHINE_CPUARCH} == "amd64" || ${MACHINE_CPUARCH} == "i386"
 SUBDIR+=	linux
 .endif
-.if ${MACHINE_CPUARCH} == "aarch64" || ${MACHINE_CPUARCH} == "amd64"
+.if ${MACHINE_CPUARCH} == "aarch64" || ${MACHINE_CPUARCH} == "amd64" || ${MACHINE_ARCH:Mpowerpc64*}
 SUBDIR+=	linux64
 SUBDIR+=	linux_common
 .endif
@@ -577,6 +578,7 @@ _ibcore=	ibcore
 _ipoib=		ipoib
 _iser=		iser
 _mthca=		mthca
+_nfsclrdma=	nfsclrdma
 _rdma=		rdma
 .endif
 .endif
@@ -600,6 +602,7 @@ _mlx5ib=	mlx5ib
 .if ${MACHINE_CPUARCH} == "aarch64" || ${MACHINE_CPUARCH} == "amd64" || \
     ${MACHINE_CPUARCH} == "i386"
 _acpi=		acpi
+_aq=		aq
 _ena=		ena
 _gve=		gve
 _igc=		igc
@@ -758,7 +761,6 @@ _imx=		imx
 .endif
 
 .if ${MACHINE_CPUARCH} == "i386" || ${MACHINE_CPUARCH} == "amd64"
-_aq=		aq
 _agp=		agp
 .if ${MACHINE_CPUARCH} == "i386" || !empty(COMPAT_FREEBSD32_ENABLED)
 _aout=		aout

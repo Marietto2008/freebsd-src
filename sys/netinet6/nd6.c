@@ -429,7 +429,7 @@ nd6_option(union nd_opts *ndopts)
 	nd_opt = ndopts->nd_opts_search;
 
 	/* make sure nd_opt_len is inside the buffer */
-	if ((caddr_t)&nd_opt->nd_opt_len >= (caddr_t)ndopts->nd_opts_last) {
+	if ((char *)&nd_opt->nd_opt_len >= (char *)ndopts->nd_opts_last) {
 		bzero(ndopts, sizeof(*ndopts));
 		return NULL;
 	}
@@ -444,7 +444,7 @@ nd6_option(union nd_opts *ndopts)
 		return NULL;
 	}
 
-	ndopts->nd_opts_search = (struct nd_opt_hdr *)((caddr_t)nd_opt + olen);
+	ndopts->nd_opts_search = (struct nd_opt_hdr *)((char *)nd_opt + olen);
 	if (ndopts->nd_opts_search > ndopts->nd_opts_last) {
 		/* option overruns the end of buffer, invalid */
 		bzero(ndopts, sizeof(*ndopts));
@@ -612,7 +612,7 @@ nd6_llinfo_get_holdsrc(struct llentry *ln, struct in6_addr *src)
 	if (sizeof(hdr) > m->m_len)
 		return (NULL);
 
-	m_copydata(m, 0, sizeof(hdr), (caddr_t)&hdr);
+	m_copydata(m, 0, sizeof(hdr), &hdr);
 	*src = hdr.ip6_src;
 
 	return (src);
@@ -1026,14 +1026,15 @@ nd6_timer(void *arg)
 					goto addrloop;
 				}
 			}
-		} else if ((ia6->ia6_flags & IN6_IFF_TENTATIVE) != 0) {
+		} else if ((ia6->ia6_flags & IN6_IFF_NEED_DAD) != 0) {
 			/*
-			 * Schedule DAD for a tentative address.  This happens
-			 * if the interface was down or not running
-			 * when the address was configured.
+			 * Schedule DAD for a tentative or optimistic address.
+			 * This happens if the interface was down or not
+			 * running when the address was configured.
 			 */
 			int delay;
 
+			in6_ifa_need_dad(ia6);
 			delay = arc4random() %
 			    (MAX_RTR_SOLICITATION_DELAY * hz);
 			nd6_dad_start((struct ifaddr *)ia6, delay);

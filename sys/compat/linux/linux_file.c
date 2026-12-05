@@ -318,7 +318,8 @@ linux_lseek(struct thread *td, struct linux_lseek_args *args)
 	return (kern_lseek(td, args->fdes, args->off, args->whence));
 }
 
-#if defined(__i386__) || (defined(__amd64__) && defined(COMPAT_LINUX32))
+#if defined(__i386__) || defined(__powerpc__) || \
+	(defined(__amd64__) && defined(COMPAT_LINUX32))
 int
 linux_llseek(struct thread *td, struct linux_llseek_args *args)
 {
@@ -338,7 +339,7 @@ linux_llseek(struct thread *td, struct linux_llseek_args *args)
 	td->td_retval[0] = 0;
 	return (0);
 }
-#endif /* __i386__ || (__amd64__ && COMPAT_LINUX32) */
+#endif /* __powerpc__ || __i386__ || (__amd64__ && COMPAT_LINUX32) */
 
 /*
  * Note that linux_getdents(2) and linux_getdents64(2) have the same
@@ -451,7 +452,15 @@ linux_getdents(struct thread *td, struct linux_getdents_args *args)
 	int buflen, error;
 	size_t retval;
 
-	buflen = min(roundup2(args->count, DEV_BSIZE), MAXBSIZE);
+	/*
+	 * Linux dirent records are no larger than native dirents.
+	 * For counts of at least DEV_BSIZE, keep the native batch
+	 * within the caller's buffer size.
+	 */
+	if (args->count >= DEV_BSIZE)
+		buflen = min(args->count, MAXBSIZE);
+	else
+		buflen = roundup2(args->count, DEV_BSIZE);
 	bufsav = buf = malloc(buflen, M_LINUX, M_WAITOK);
 
 	error = linux_getdirentries(td, args->fd, &buf, buflen,
@@ -529,7 +538,15 @@ linux_getdents64(struct thread *td, struct linux_getdents64_args *args)
 	int buflen, error;
 	size_t retval;
 
-	buflen = min(roundup2(args->count, DEV_BSIZE), MAXBSIZE);
+	/*
+	 * Linux dirent64 records are no larger than native dirents.
+	 * For counts of at least DEV_BSIZE, keep the native batch
+	 * within the caller's buffer size.
+	 */
+	if (args->count >= DEV_BSIZE)
+		buflen = min(args->count, MAXBSIZE);
+	else
+		buflen = roundup2(args->count, DEV_BSIZE);
 	bufsav = buf = malloc(buflen, M_LINUX, M_WAITOK);
 
 	error = linux_getdirentries(td, args->fd, &buf, buflen,
@@ -1942,13 +1959,12 @@ linux_writev(struct thread *td, struct linux_writev_args *args)
 }
 
 static int
-linux_inotify_init_flags(int l_flags)
+linux_inotify_init_flags(struct thread *td, int l_flags)
 {
 	int bsd_flags;
 
 	if ((l_flags & ~(LINUX_IN_CLOEXEC | LINUX_IN_NONBLOCK)) != 0)
-		linux_msg(NULL, "inotify_init1 unsupported flags 0x%x",
-		    l_flags);
+		linux_msg(td, "inotify_init1 unsupported flags 0x%x", l_flags);
 
 	bsd_flags = 0;
 	if ((l_flags & LINUX_IN_CLOEXEC) != 0)
@@ -1963,11 +1979,11 @@ inotify_init_common(struct thread *td, int flags)
 {
 	struct specialfd_inotify si;
 
-	si.flags = linux_inotify_init_flags(flags);
+	si.flags = linux_inotify_init_flags(td, flags);
 	return (kern_specialfd(td, SPECIALFD_INOTIFY, &si));
 }
 
-#if defined(__i386__) || defined(__amd64__)
+#if defined(__i386__) || defined(__amd64__) || defined(__powerpc__)
 int
 linux_inotify_init(struct thread *td, struct linux_inotify_init_args *args)
 {
@@ -2039,7 +2055,7 @@ linux_inotify_add_watch(struct thread *td,
     struct linux_inotify_add_watch_args *args)
 {
 	if ((args->mask & ~(LINUX_IN_ALL_EVENTS | LINUX_IN_ALL_FLAGS)) != 0) {
-		linux_msg(NULL, "inotify_add_watch unsupported flags 0x%x",
+		linux_msg(td, "inotify_add_watch unsupported flags 0x%x",
 		    args->mask);
 		return (EINVAL);
 	}
