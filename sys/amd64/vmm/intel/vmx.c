@@ -3073,7 +3073,7 @@ vmx_exit_save_idtvec(struct vmx_vcpu *vcpu, struct vm_exit *vmexit,
 {
 	uint64_t exitintinfo;
 	uint32_t idtvec_info, idtvec_err, intr_type;
-	int error;
+	int error __diagused;
 
 	/*
 	 * VM exits that can be triggered during event delivery need to
