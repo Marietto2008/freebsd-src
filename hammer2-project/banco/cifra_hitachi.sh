@@ -3,6 +3,9 @@
 #
 #   sh cifra_hitachi.sh
 #
+# Di solito NON serve: dal 07/12 il loader carica geom_eli da solo, e cifra_installazione.sh gira direttamente su
+# qualunque FreeBSD (sudo sh cifra_installazione.sh). Serve solo se il disco ha ancora loader precedenti al 07/12,
+# che vogliono geom_eli_load in loader.conf, e il sistema che cifra non sa scrivere in HAMMER2.
 # Il kernel dell'host non ha HAMMER2, quindi lo script accende da solo la VM di appoggio con l'Hitachi come secondo
 # disco (g4.sh lo accetta solo con il seriale dell'Hitachi), ci lancia cifra_installazione.sh su quel disco (sul tuo
 # terminale compaiono solo la conferma, la passphrase e l'avanzamento) e alla fine spegne la VM.

@@ -25,7 +25,9 @@ mkdir -p "$W/esp/EFI/BOOT"
 echo "== clone con hard link di $DA/radice" | tee -a "$R"
 cp -Rl "$DA/radice" "$W/radice"
 # la console giusta per i due loader: i nomi che un loader non conosce vengono saltati
-printf 'console="comconsole,vidconsole,efi"\nboot_multicons="YES"\ncomconsole_speed="115200"\ngeom_eli_load="YES"\nautoboot_delay="3"\n' > "$W/loader.conf"
+printf 'console="comconsole,vidconsole,efi"\nboot_multicons="YES"\ncomconsole_speed="115200"\nautoboot_delay="3"\n' > "$W/loader.conf"
+# GELI_LOAD=no: senza geom_eli_load (il loader deve caricarlo da solo quando apre una radice cifrata)
+[ "${GELI_LOAD:-si}" = no ] || echo 'geom_eli_load="YES"' >> "$W/loader.conf"
 printf '# HAMMER2 root: no "/" line, the loader passes vfs.root.mountfrom (hammer2(4)).\n' > "$W/fstab"
 python3 "$H/banco/e3/sostituisci.py" "$W/radice" "$LOADER" "$BOOT" "$W/loader.conf" "$W/fstab" | tee -a "$R"
 # loader.efi e hammer2be: scritti accanto e rinominati sopra il collegamento, size= aggiornato nel METALOG

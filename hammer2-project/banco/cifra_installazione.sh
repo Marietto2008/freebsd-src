@@ -14,7 +14,9 @@
 #  5. nel sistema cifrato aggiunge geom_eli_load="YES" a /boot/loader.conf (in ogni boot environment, per HAMMER2) e,
 #     per UFS, mette /dev/<partizione>.eli nella riga di / di /etc/fstab.
 # Il codice d'avvio non cambia: gptboot, gpthammer2boot e loader.efi sanno gia' aprire GELI.
-# Serve un sistema che sappia montare il filesystem della radice (per HAMMER2: il ramo hammer2-root).
+# Gira su qualunque FreeBSD (anche una chiavetta d'installazione): per UFS lo monta; per HAMMER2, se il sistema non lo
+# sa montare, il punto 5 si salta, perche' il loader del ramo hammer2-root carica geom_eli da solo quando ha aperto la
+# radice cifrata (il loader del disco deve essere del 07/12/2026 o piu' recente).
 # Variabili: PASSFILE (passphrase da file, per le prove), SI=1 (nessuna conferma, per le prove).   [claude 06/12/2026]
 set -eu
 STATO_DIR=/var/db
@@ -54,7 +56,11 @@ passphrase() {
 		msg "Le due passphrase sono vuote o diverse: di nuovo."
 	done
 }
-in_uso() { [ "$(geom disk list "$1" 2>/dev/null | awk '/Mode:/ {print $2; exit}')" != r0w0e0 ]; }
+in_uso() {	# un disco (o un md, per le prove su un'immagine) aperto da qualcuno
+	m=$(geom disk list "$1" 2>/dev/null | awk '/Mode:/ {print $2; exit}')
+	[ -n "$m" ] || m=$(geom md list "$1" 2>/dev/null | awk '/Mode:/ {print $2; exit}')
+	[ "$m" != r0w0e0 ]
+}
 part_tipo() { gpart show -p "$1" 2>/dev/null | awk -v p="$2" '$3 == p {print $4}'; }
 
 # --- 1. disco ---
@@ -167,6 +173,13 @@ if [ ! -c "/dev/$P.eli" ]; then
 	printf '%s\n' "$PW" | geli attach -j - "$P" || fine "Passphrase sbagliata: rilancia lo script, riprende da qui."
 fi
 PW=
+# qualunque cosa vada storta da qui in poi: smontare e chiudere il volume, lo stato resta per la ripresa
+M=
+pulisci() {
+	[ -z "$M" ] || umount "$M" 2>/dev/null || true
+	[ ! -c "/dev/$P.eli" ] || geli detach "$P.eli" 2>/dev/null || true
+}
+trap pulisci EXIT
 
 # --- 4. cifratura sul posto, a pezzi ---
 ELISIZE=$(diskinfo "$P.eli" | awk '{print $3}')
@@ -226,6 +239,17 @@ freebsd-ufs)
 	umount "$M" ;;
 dragonfly-hammer2)
 	kldstat -q -m hammer2 || kldload hammer2 2>/dev/null || true
+	if ! lsvfs 2>/dev/null | awk '$1 == "hammer2" {t = 1} END {exit !t}'; then	# lsvfs X esce 0 anche se X manca
+		# questo sistema non sa montare HAMMER2 (un FreeBSD di serie, una chiavetta d'installazione): non serve,
+		# il loader del ramo hammer2-root carica geom_eli da solo quando ha aperto la radice cifrata
+		NOTA="
+Questo sistema non monta HAMMER2, quindi loader.conf non e' stato toccato: non serve, il loader carica geom_eli da solo."
+		geli detach "$P.eli"
+		mv "$STATO" "$STATO.finito"
+		msg "Fatto: $P ($TIPO) di /dev/$DISCO e' cifrata con GELI.
+Al prossimo avvio da questo disco il loader chiedera' la passphrase (tastiera americana).$NOTA"
+		exit 0
+	fi
 	mount -t hammer2 "/dev/$P.eli@ROOT" "$M"
 	pfs=$(hammer2 -s "$M" pfs-list 2>/dev/null | awk 'NR > 1 && ($NF == "ROOT" || $NF ~ /^ROOT\./) {print $NF}')
 	umount "$M"
