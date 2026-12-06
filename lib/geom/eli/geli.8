@@ -22,7 +22,7 @@
 .\" OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 .\" SUCH DAMAGE.
 .\"
-.Dd September 28, 2026
+.Dd December 6, 2026
 .Dt GELI 8
 .Os
 .Sh NAME
@@ -310,6 +310,14 @@ Enable booting from this encrypted root filesystem.
 The boot loader prompts for the passphrase and loads
 .Xr loader 8
 from the encrypted partition.
+The loader asks only for the partitions of the disk it was booted from;
+a partition of another disk is attached if the passphrase or the keys
+already given open it, and is otherwise left locked, unless the loader finds
+no root without it.
+The kernel does not ask for a provider that has only this flag and that the
+loader left locked: use
+.Fl b
+to be asked at boot.
 .It Fl i Ar iterations
 Number of iterations to use with PKCS#5v2 when processing User Key
 passphrase component.

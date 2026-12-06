@@ -1446,6 +1446,24 @@ g_eli_taste(struct g_class *mp, struct g_provider *pp, int flags __unused)
 				memcpy(passphrase, cached_passphrase,
 				    sizeof(passphrase));
 			} else {
+				/*
+				 * -g without -b: unlocking it is the loader's
+				 * job.  The loader passed its key buffer, so
+				 * it had its turn, and it leaves a GELI
+				 * partition of a disk it did not boot from
+				 * locked on purpose (geli_probe_begin() in
+				 * stand/libsa/geli): asking here would stop
+				 * the boot for a disk nobody asked for.
+				 */
+				if (keybuf != NULL &&
+				    (md.md_flags & G_ELI_FLAG_BOOT) == 0) {
+					G_ELI_DEBUG(0, "%s was not unlocked by "
+					    "the loader; not asking (geli "
+					    "attach it, or geli configure -b "
+					    "to be asked at boot).", pp->name);
+					g_eli_keyfiles_clear(pp->name);
+					return (NULL);
+				}
 				printf("Enter passphrase for %s: ", pp->name);
 				showpass = g_eli_visible_passphrase;
 				if ((md.md_flags & G_ELI_FLAG_GELIDISPLAYPASS) != 0)
