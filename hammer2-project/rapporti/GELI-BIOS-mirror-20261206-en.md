@@ -36,7 +36,9 @@ UEFI and BIOS respectively. The kernel receives the key from the loader, so ther
 the same disk booted in bhyve (UEFI) and in QEMU with SeaBIOS (BIOS). Switching to a boot environment on GELI
 (`hammer2be activate -t`) works too.
 
-A setup like the one described (BIOS, root inside GELI) is roughly:
+`hammer2-project/banco/cifra_disco.sh` does all of the following on one disk, checked by name and serial and
+refused if anything uses it, and copies the running system into it. By hand, a setup like the one described
+(BIOS, root inside GELI) is roughly:
 
 ```
 gpart add -t freebsd-boot -s 512k ada0
@@ -49,17 +51,30 @@ newfs_hammer2 -L ROOT /dev/ada0pN.eli
 geom_eli_load="YES"
 ```
 
-Limits:
+Two limits found on the way are fixed (commits `f1d765f3c`, `31e4c59f2`, `35a0ef91e`), tested in bhyve and
+QEMU so far, not yet on the PC:
 
-- Tested on one PC only, plus the VMs.
-- On a BIOS-only disk (no ESP) a boot environment can be picked from the loader menu, but `hammer2be activate`
-  cannot make the choice stick yet, because it stores it on the ESP.
-- Not specific to HAMMER2: the loader prompts for the passphrase of every GELI partition that has the boot flag, on
-  every attached disk, even when it boots from another one. With the test disk still connected, the normal system
-  of the same PC asked for its passphrase at boot; `geli configure -G` on the test disk stopped it.
-- BIOS boot in QEMU with TCG needs a QEMU with upstream commit fe12f7c8a8 (13 January 2026). Commit e661e2d7a3
-  (22 November 2025) broke PUSHF: interrupts came back on after a CLI, SeaBIOS corrupted its stack, and any BIOS
-  loader crashed during the menu countdown. That is QEMU, not the loader.
+- **Boot environments without an ESP.** On a disk that boots only from BIOS, `hammer2be activate` now writes
+  the choice to the last sector of the freebsd-boot partition, which `gpart bootcode` leaves alone; the BIOS
+  loader reads it, and `activate -t` (one boot only) works too: the loader removes the one-shot line before it
+  boots. On a hybrid disk both the ESP and that sector are written. Tested on a BIOS-only disk: activate,
+  reboot into the new boot environment, one-shot boot into another, back to the first. The partition must be
+  larger than the boot code (512K as bsdinstall makes it; mkimg sizes it to the boot code exactly).
+- **No more passphrase prompts for other disks.** The stock loader asks for the passphrase of every GELI
+  partition with the boot flag on every attached disk, even when it boots from another one: with the test
+  disk still connected, the normal system of the same PC asked for it at boot. Now the loader asks only for
+  the disk it was booted from. A partition of another disk is still opened if the passphrase already given
+  opens it (a pool over several disks with one passphrase), and otherwise left locked; it is asked for only
+  if nothing bootable is found without it, or if `rootdev` points there (ESP on a USB stick, encrypted root
+  on another disk). The kernel no longer asks for a `-g` partition that the loader left locked (it used to ask
+  three times for each of its names); `-b` still asks at boot. Tested: unencrypted boot disk with two GELI
+  disks attached, no prompt (the old loader asked); encrypted root on the boot disk plus an encrypted data
+  disk, one prompt, in UEFI and BIOS; ESP-only boot disk with `rootdev` on an encrypted disk, asked once,
+  booted.
+
+For testing BIOS boot under QEMU with TCG: use a QEMU with upstream commit fe12f7c8a8 (13 January 2026).
+Commit e661e2d7a3 (22 November 2025) broke PUSHF: interrupts came back on after a CLI, SeaBIOS corrupted its
+stack, and any BIOS loader crashed during the menu countdown. That is QEMU, not the loader.
 
 ## Mirroring: tested, it works, but no self-healing
 
@@ -90,3 +105,7 @@ from periodic daily (`161.clean-hammer2`, `hammer2 cleanup`), which is what `160
 get the space back right away, run `hammer2 bulkfree /` twice. One addition in this branch: a staged block that may
 still be referenced by one of the volume headers on disk stays staged for one more pass, so sometimes it takes one
 extra run.
+
+Seen while preparing these tests: copying a 1.8 GB tree into a freshly made 7.4 GB volume ran out of space,
+with `df` at 7.2 GB used; two bulkfree passes brought it back to 1.5 GB. With bulkfree running during the copy
+the whole system (1.9 GB) went in. Whether the same happens on DragonFly is not checked yet.
