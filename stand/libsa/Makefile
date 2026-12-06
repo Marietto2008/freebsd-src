@@ -189,9 +189,8 @@ SRCS+=	g_eli_hmac.c pkcs5v2.c
 .include "${SRCTOP}/lib/libsecureboot/Makefile.libsa.inc"
 .endif
 
-# Maybe HAMMER2 (64-bit loaders: the BIOS loader would also need a reader in
-# gptboot, which is not done)
-.if ${MK_HAMMER2} == "yes" && ${DO32:U0} == 0
+# Maybe HAMMER2 (also in libsa32, for the BIOS loader and gpthammer2boot)
+.if ${MK_HAMMER2} == "yes"
 .include "${SASRC}/hammer2/Makefile.inc"
 .endif
 

@@ -41,7 +41,8 @@ SRCS+= acpi_detect.c
 CFLAGS+=	-I${EFISRC}/acpica/include
 
 CFLAGS+=	-I${.CURDIR}/../loader
-# 64-bit only: libsa32 has no HAMMER2 reader (see libsa/Makefile)
+# 64-bit only: the 32-bit EFI loader (loader_ia32) has not been tried with
+# HAMMER2 yet, although libsa32 has the reader (for the BIOS loader)
 .if ${MK_HAMMER2} != "no" && ${DO32:U0} == 0
 LOADER_HAMMER2_SUPPORT?=	yes
 .endif
