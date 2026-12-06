@@ -36,8 +36,10 @@ UEFI and BIOS respectively. The kernel receives the key from the loader, so ther
 the same disk booted in bhyve (UEFI) and in QEMU with SeaBIOS (BIOS). Switching to a boot environment on GELI
 (`hammer2be activate -t`) works too.
 
-To encrypt an installation that already exists, without reinstalling: `hammer2-project/banco/cifra_installazione.sh`
-(run as root on a system that can mount the root file system, with the disk not in use). It asks for the disk in a
+To encrypt an installation that already exists, without reinstalling: `hammer2-project/banco/cifra_installazione.sh`,
+run as root on any FreeBSD (a stock one, an installer stick) with the disk not in use. Since commit `3b2b76176` the
+loader loads `geom_eli.ko` by itself when it unlocked GELI providers and the kernel lacks GEOM_ELI, so nothing has to
+be written inside a HAMMER2 root; the script edits `loader.conf` only where it can mount the file system. It asks for the disk in a
 menu and for the passphrase, finds 4 KB at the end of the root partition for the GELI metadata (unused by the file
 system, or by growing the partition into free space, or by starting the following swap 4 KB later), runs
 `geli init -g`, rewrites the partition encrypted in place in 256 MB pieces (resumable if interrupted), and adds
