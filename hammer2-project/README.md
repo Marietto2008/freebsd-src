@@ -6,6 +6,8 @@ reports for each gate and the test plans. The source changes themselves are the 
 Start with the project summary: `rapporti/summary-HAMMER2-20261203-en.md` (English) or
 `rapporti/sintesi-HAMMER2-20261203.md` (Italian). Most of the other documents are in Italian.
 
+GELI, BIOS boot and gmirror under the root (6 December, short, English): `rapporti/GELI-BIOS-mirror-20261206-en.md`.
+
 | Directory | Contents |
 | --- | --- |
 | `rapporti/` | Reports for gates G0-G5 and P6, the soak and DragonFly interop reports, the original brief, design reviews (`per-Opus/`, `da-Opus/`) and the durability report prepared for DragonFly (`per-DragonFly/`, not yet sent) |
