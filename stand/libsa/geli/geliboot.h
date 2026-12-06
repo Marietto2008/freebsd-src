@@ -83,6 +83,8 @@ int geli_io(struct geli_dev *gdev, geli_op_t, off_t offset, u_char *buf,
 int geli_havekey(struct geli_dev *gdev);
 int geli_passphrase(struct geli_dev *gdev, char *pw);
 int geli_trypassphrase(struct geli_dev *gdev, const char *pw);
+unsigned int geli_nkeys(void);
+void geli_load_module(void);
 
 void geli_probe_begin(const char *(*bootdisk)(void));
 void geli_probe_end(void);

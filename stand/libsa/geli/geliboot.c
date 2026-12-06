@@ -372,6 +372,13 @@ geli_havekey(struct geli_dev *gdev)
 	return (err);
 }
 
+/* How many keys the loader will hand to the kernel. */
+unsigned int
+geli_nkeys(void)
+{
+	return (nsaved_keys);
+}
+
 /* Try the passphrase already given, without asking for one. */
 int
 geli_trypassphrase(struct geli_dev *gdev, const char *pw)

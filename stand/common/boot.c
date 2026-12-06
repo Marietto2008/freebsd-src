@@ -38,6 +38,9 @@
 #ifdef LOADER_HAMMER2_SUPPORT
 #include "libhammer2.h"
 #endif
+#ifdef LOADER_GELI_SUPPORT
+#include "geliboot.h"
+#endif
 
 static int	autoboot(int timeout, char *prompt);
 static char	*getbootfile(int try);
@@ -106,6 +109,9 @@ command_boot(int argc, char *argv[])
 	/* Hook for platform-specific autoloading of modules */
 	if (archsw.arch_autoload() != 0)
 		return(CMD_ERROR);
+#ifdef LOADER_GELI_SUPPORT
+	geli_load_module();
+#endif
 
 #ifdef LOADER_VERIEXEC
 	verify_pcr_export();		/* for measured boot */

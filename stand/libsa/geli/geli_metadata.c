@@ -37,6 +37,23 @@
  * dependency on the libsa metadata routines when the geli code is linked into
  * early-stage bootloaders such as gptboot.  Only loader(8) variants call this.
  */
+/*
+ * The loader unlocked GELI providers, so the kernel needs geom_eli to attach
+ * them, the root among them: load geom_eli.ko unless the kernel has it built
+ * in (mod_load() finds it then and does nothing).  Without this,
+ * geom_eli_load="YES" had to be in loader.conf, which means writing into the
+ * root file system to encrypt it.
+ */
+void
+geli_load_module(void)
+{
+	if (geli_nkeys() == 0)
+		return;
+	if (mod_load(__DECONST(char *, "geom_eli"), NULL, 0, NULL) != 0)
+		printf("geli: cannot load geom_eli.ko: the kernel will not "
+		    "attach the GELI providers\n");
+}
+
 void
 geli_export_key_metadata(struct preloaded_file *kfp)
 {
