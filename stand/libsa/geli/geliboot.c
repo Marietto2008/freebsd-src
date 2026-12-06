@@ -372,6 +372,15 @@ geli_havekey(struct geli_dev *gdev)
 	return (err);
 }
 
+/* Try the passphrase already given, without asking for one. */
+int
+geli_trypassphrase(struct geli_dev *gdev, const char *pw)
+{
+	if (pw[0] != '\0' && geli_probe(gdev, pw, NULL) == 0)
+		return (0);
+	return (1);
+}
+
 int
 geli_passphrase(struct geli_dev *gdev, char *pw)
 {

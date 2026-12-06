@@ -308,8 +308,19 @@ hammer2_dev_open(struct open_file *f, ...)
 	dev = va_arg(ap, struct hammer2_devdesc *);
 	va_end(ap);
 	d = h2_sadev_find(dev->d_disk);
-	if (d == NULL)
-		return (ENXIO);
+	if (d == NULL) {
+		/*
+		 * Not found by the platform probe: a GELI partition of another
+		 * disk is left locked then (geli_probe_begin()).  Named here
+		 * (rootdev, set currdev), it is probed now, and asked for.
+		 */
+		char name[DEV_DEVLEN + 1];
+
+		snprintf(name, sizeof(name), "%s:", dev->d_disk);
+		if (hammer2_probe_dev(name) != 0 ||
+		    (d = h2_sadev_find(dev->d_disk)) == NULL)
+			return (ENXIO);
+	}
 	ino = malloc(sizeof(*ino));
 	if (ino == NULL)
 		return (ENOMEM);

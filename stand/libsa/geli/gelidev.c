@@ -278,6 +278,133 @@ geli_dev_cleanup(void)
 
 
 /*
+ * While the platform probes its disks for file systems, the loader asks for
+ * a passphrase only for the partitions of the disk it was booted from: a
+ * GELI partition with the boot flag on another disk (a data disk, a disk
+ * with another system) is not a reason to stop the boot at a prompt.  The
+ * boot disk is looked at first, so a partition of another disk is still
+ * attached if the keys or the passphrase already given open it (a pool
+ * spread over several disks with one passphrase, as bsdinstall makes it);
+ * otherwise it is remembered and left locked.  After geli_probe_end() every
+ * open asks again: the platform calls it once it has a root, or, if it has
+ * none, before it probes the remembered partitions again
+ * (geli_probe_skipped()).  A hammer2: device named later (rootdev, set
+ * currdev) probes its volume when it is opened.
+ */
+struct geli_skipped {
+	STAILQ_ENTRY(geli_skipped) gs_link;
+	char		gs_name[DEV_DEVLEN];
+};
+
+static STAILQ_HEAD(, geli_skipped) geli_skipped_list =
+    STAILQ_HEAD_INITIALIZER(geli_skipped_list);
+static const char *(*geli_bootdisk)(void);	/* "disk0", or NULL */
+static bool geli_probing;
+static bool geli_bootdisk_seen;
+
+void
+geli_probe_begin(const char *(*bootdisk)(void))
+{
+	geli_bootdisk = bootdisk;
+	geli_probing = true;
+}
+
+void
+geli_probe_end(void)
+{
+	geli_probing = false;
+}
+
+bool
+geli_probe_skipped(const char *devname)
+{
+	struct geli_skipped *gs;
+	size_t len;
+
+	len = strlen(devname);
+	if (len > 0 && devname[len - 1] == ':')
+		len--;
+	STAILQ_FOREACH(gs, &geli_skipped_list, gs_link) {
+		if (strlen(gs->gs_name) == len &&
+		    strncmp(gs->gs_name, devname, len) == 0)
+			return (true);
+	}
+	return (false);
+}
+
+/* Is devname ("disk1p3:") a partition of the boot disk ("disk1")? */
+static bool
+geli_on_bootdisk(const char *devname, const char *disk)
+{
+	size_t len;
+
+	len = strlen(disk);
+	return (strncmp(devname, disk, len) == 0 &&
+	    (devname[len] == 'p' || devname[len] == 's' ||
+	    devname[len] == ':'));
+}
+
+/*
+ * Open the partitions of the boot disk once: their GELI partitions, if any,
+ * are asked for before a partition of another disk tries the passphrase.
+ */
+static void
+geli_scan_bootdisk(const char *disk)
+{
+	char name[DEV_DEVLEN];
+	int fd, i;
+
+	geli_bootdisk_seen = true;
+	for (i = 1; i <= 32; i++) {
+		snprintf(name, sizeof(name), "%sp%d:", disk, i);
+		if ((fd = open(name, O_RDONLY)) >= 0)
+			close(fd);
+	}
+	for (i = 1; i <= 4; i++) {
+		snprintf(name, sizeof(name), "%ss%d:", disk, i);
+		if ((fd = open(name, O_RDONLY)) >= 0)
+			close(fd);
+	}
+}
+
+/*
+ * May the loader ask for the passphrase of devname, a GELI partition with
+ * no key yet?  Must be called before gelipw is touched: it may open the
+ * partitions of the boot disk, which comes back here.
+ */
+static bool
+geli_may_prompt(const char *devname)
+{
+	const char *disk;
+
+	if (!geli_probing || geli_bootdisk == NULL ||
+	    (disk = geli_bootdisk()) == NULL)
+		return (true);
+	if (geli_on_bootdisk(devname, disk)) {
+		geli_bootdisk_seen = true;	/* asked here: no scan */
+		return (true);
+	}
+	if (!geli_bootdisk_seen)
+		geli_scan_bootdisk(disk);
+	return (false);
+}
+
+static void
+geli_remember_skipped(const char *devname)
+{
+	struct geli_skipped *gs;
+
+	if (geli_probe_skipped(devname) ||
+	    (gs = malloc(sizeof(*gs))) == NULL)
+		return;
+	strlcpy(gs->gs_name, devname, sizeof(gs->gs_name));
+	if ((gs->gs_name[0] != '\0') &&
+	    gs->gs_name[strlen(gs->gs_name) - 1] == ':')
+		gs->gs_name[strlen(gs->gs_name) - 1] = '\0';
+	STAILQ_INSERT_TAIL(&geli_skipped_list, gs, gs_link);
+}
+
+/*
  * geli_probe_and_attach() is called from devopen() after it successfully calls
  * the dv_open() method of a DEVT_DISK device.  We taste the partition described
  * by the disk_devdesc, and if it's geli-encrypted and we can decrypt it, we
@@ -291,11 +418,13 @@ geli_probe_and_attach(struct open_file *f)
 {
 	static char gelipw[GELI_PW_MAXLEN];
 	const char *envpw;
+	char devname[DEV_DEVLEN];
 	struct geli_dev *gdev;
 	struct geli_devdesc *gdesc;
 	struct disk_devdesc *hdesc;
 	uint64_t hmediasize;
 	daddr_t hlastblk;
+	bool prompt;
 	int rc;
 
 	hdesc = (struct disk_devdesc *)(f->f_devdata);
@@ -309,7 +438,8 @@ geli_probe_and_attach(struct open_file *f)
 	hlastblk = (hmediasize / DEV_BSIZE) - 1;
 
 	/* Taste the host provider.  If it's not geli-encrypted just return. */
-	gdev = geli_taste(diskdev_read, hdesc, hlastblk, devformat(&hdesc->dd));
+	strlcpy(devname, devformat(&hdesc->dd), sizeof(devname));
+	gdev = geli_taste(diskdev_read, hdesc, hlastblk, "%s", devname);
 	if (gdev == NULL)
 		return;
 
@@ -318,18 +448,26 @@ geli_probe_and_attach(struct open_file *f)
 	 * passphrase if we don't yet have a cached key for it.
 	 */
 	if ((rc = geli_havekey(gdev)) != 0) {
+		prompt = geli_may_prompt(devname);
 		envpw = getenv("kern.geom.eli.passphrase");
 		if (envpw != NULL) {
 			/* Use the cached passphrase */
 			bcopy(envpw, &gelipw, GELI_PW_MAXLEN);
 		}
-		if ((rc = geli_passphrase(gdev, gelipw)) == 0) {
+		if (prompt)
+			rc = geli_passphrase(gdev, gelipw);
+		else
+			rc = geli_trypassphrase(gdev, gelipw);
+		if (rc == 0) {
 			/* Passphrase is good, cache it. */
 			setenv("kern.geom.eli.passphrase", gelipw, 1);
 		}
 		explicit_bzero(gelipw, sizeof(gelipw));
-		if (rc != 0)
+		if (rc != 0) {
+			if (!prompt)
+				geli_remember_skipped(devname);
 			return;
+		}
 	}
 
 	/*

@@ -82,6 +82,11 @@ int geli_io(struct geli_dev *gdev, geli_op_t, off_t offset, u_char *buf,
     size_t bytes);
 int geli_havekey(struct geli_dev *gdev);
 int geli_passphrase(struct geli_dev *gdev, char *pw);
+int geli_trypassphrase(struct geli_dev *gdev, const char *pw);
+
+void geli_probe_begin(const char *(*bootdisk)(void));
+void geli_probe_end(void);
+bool geli_probe_skipped(const char *devname);
 
 /*
  * Libsa device-and-file-level interface.

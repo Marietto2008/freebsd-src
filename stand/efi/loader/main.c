@@ -69,6 +69,9 @@
 
 #include "efizfs.h"
 #include "framebuffer.h"
+#ifdef LOADER_GELI_SUPPORT
+#include "geliboot.h"
+#endif
 #ifdef LOADER_HAMMER2_SUPPORT
 #include "libhammer2.h"
 
@@ -501,6 +504,73 @@ try_disk_and_partitions(pdinfo_t *disk, EFI_HANDLE skip_handle)
 	}
 	return (ENOENT);
 }
+
+#ifdef LOADER_GELI_SUPPORT
+/*
+ * The disk loader.efi was loaded from ("disk2"), for the GELI probe policy
+ * (geli_probe_begin()); NULL if it is not a hard disk.
+ */
+static const char *
+efi_geli_bootdisk(void)
+{
+	static char name[SPECNAMELEN + 1];
+	pdinfo_t *dp;
+
+	if (name[0] != '\0')
+		return (name);
+	dp = efiblk_get_pdinfo_by_handle(boot_img->DeviceHandle);
+	if (dp == NULL)
+		return (NULL);
+	if (dp->pd_parent != NULL)
+		dp = dp->pd_parent;
+	if (dp->pd_devsw != &efipart_hddev)
+		return (NULL);
+	snprintf(name, sizeof(name), "%s%d", efipart_hddev.dv_name,
+	    dp->pd_unit);
+	return (name);
+}
+
+/*
+ * No root without the GELI partitions of the other disks: ask for their
+ * passphrase now and probe them again.
+ */
+static bool
+efi_geli_probe_skipped(void)
+{
+	pdinfo_list_t *hdi;
+	pdinfo_t *hd, *pd;
+	char devname[SPECNAMELEN + 1];
+	bool any = false;
+
+	hdi = efiblk_get_pdinfo_list(&efipart_hddev);
+	STAILQ_FOREACH(hd, hdi, pd_link) {
+		STAILQ_FOREACH(pd, &hd->pd_part, pd_link) {
+			snprintf(devname, sizeof(devname), "%s%dp%d:",
+			    efipart_hddev.dv_name, hd->pd_unit, pd->pd_unit);
+			if (geli_probe_skipped(devname))
+				any = true;
+		}
+	}
+	if (!any)
+		return (false);
+	printf("No bootable partition on the boot disk: trying the GELI "
+	    "partitions of the other disks\n");
+#ifdef EFI_ZFS_BOOT
+	efi_zfs_probe_skipped();
+#endif
+#ifdef LOADER_HAMMER2_SUPPORT
+	STAILQ_FOREACH(hd, hdi, pd_link) {
+		STAILQ_FOREACH(pd, &hd->pd_part, pd_link) {
+			snprintf(devname, sizeof(devname), "%s%dp%d:",
+			    efipart_hddev.dv_name, hd->pd_unit, pd->pd_unit);
+			if (geli_probe_skipped(devname))
+				(void)hammer2_probe_dev(devname);
+		}
+	}
+#endif
+	return (true);
+}
+#endif
 
 /*
  * Search the boot device first (i.e. the device we were loaded from and any
@@ -1407,6 +1477,7 @@ main(int argc, CHAR16 *argv[])
 	EFI_DEVICE_PATH *imgpath;
 	CHAR16 *text;
 	EFI_STATUS rv;
+	int cderr;
 	size_t sz, bisz = 0;
 	UINT16 boot_order[100];
 	char boot_info[4096];
@@ -1496,6 +1567,9 @@ main(int argc, CHAR16 *argv[])
 	 * have initialized before netbooting an initmd has any chance of
 	 * working.
 	 */
+#ifdef LOADER_GELI_SUPPORT
+	geli_probe_begin(efi_geli_bootdisk);
+#endif
 	devinit();
 
 	/*
@@ -1698,7 +1772,16 @@ main(int argc, CHAR16 *argv[])
 	 * the boot protocol and also allow an escape hatch for users wishing
 	 * to try something different.
 	 */
-	if (find_currdev(uefi_boot_mgr, boot_info, bisz) != 0) {
+	cderr = find_currdev(uefi_boot_mgr, boot_info, bisz);
+#ifdef LOADER_GELI_SUPPORT
+	geli_probe_end();
+	if (cderr != 0 && efi_geli_probe_skipped())
+		cderr = find_currdev(uefi_boot_mgr, boot_info, bisz);
+	else if (cderr == 0 && !sanity_check_currdev())
+		/* rootdev may name a pool or volume behind a skipped GELI */
+		(void)efi_geli_probe_skipped();
+#endif
+	if (cderr != 0) {
 #ifdef LOADER_HAMMER2_SUPPORT
 		if (hammer2_unbootable) {
 			/* D9: no guess, stay at the prompt */

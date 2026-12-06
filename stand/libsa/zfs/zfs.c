@@ -1508,6 +1508,40 @@ zfs_probe_dev(const char *devname, uint64_t *pool_guid, bool parts_too)
 }
 
 /*
+ * zfs_probe_dev() after the devices were initialized, for a partition that
+ * could be read only later (GELI, see geli_probe_skipped()): a pool seen for
+ * the first time is initialized here, as zfs_dev_init() does at startup.
+ */
+int
+zfs_probe_dev_late(const char *devname, uint64_t *pool_guid)
+{
+	spa_t *last, *spa, *next, *prev;
+	int ret;
+
+	last = STAILQ_LAST(&zfs_pools, spa, spa_link);
+	ret = zfs_probe_dev(devname, pool_guid, false);
+	if (ret != 0)
+		return (ret);
+	prev = last;
+	spa = last != NULL ? STAILQ_NEXT(last, spa_link) :
+	    STAILQ_FIRST(&zfs_pools);
+	while (spa != NULL) {
+		next = STAILQ_NEXT(spa, spa_link);
+		if (zfs_spa_init(spa)) {
+			if (prev == NULL)
+				STAILQ_REMOVE_HEAD(&zfs_pools, spa_link);
+			else
+				STAILQ_REMOVE_AFTER(&zfs_pools, prev, spa_link);
+			if (spa_find_by_guid(*pool_guid) == NULL)
+				ret = ENXIO;
+		} else
+			prev = spa;
+		spa = next;
+	}
+	return (ret);
+}
+
+/*
  * Print information about ZFS pools
  */
 static int

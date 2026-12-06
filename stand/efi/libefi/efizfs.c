@@ -36,6 +36,9 @@
 #include <efilib.h>
 
 #include "efizfs.h"
+#ifdef LOADER_GELI_SUPPORT
+#include "geliboot.h"
+#endif
 
 #ifdef EFI_ZFS_BOOT
 static zfsinfo_list_t zfsinfo;
@@ -118,4 +121,28 @@ efi_zfs_probe(void)
 		}
 	}
 }
+
+#ifdef LOADER_GELI_SUPPORT
+/* Probe again the GELI partitions left locked by the first probe. */
+void
+efi_zfs_probe_skipped(void)
+{
+	pdinfo_list_t *hdi;
+	pdinfo_t *hd, *pd;
+	char devname[SPECNAMELEN + 1];
+	uint64_t guid;
+
+	hdi = efiblk_get_pdinfo_list(&efipart_hddev);
+	STAILQ_FOREACH(hd, hdi, pd_link) {
+		STAILQ_FOREACH(pd, &hd->pd_part, pd_link) {
+			snprintf(devname, sizeof(devname), "%s%dp%d:",
+			    efipart_hddev.dv_name, hd->pd_unit, pd->pd_unit);
+			if (geli_probe_skipped(devname) &&
+			    zfs_probe_dev_late(devname, &guid) == 0)
+				insert_zfs(pd->pd_handle, guid,
+				    pd->pd_handle == boot_img->DeviceHandle);
+		}
+	}
+}
+#endif
 #endif
