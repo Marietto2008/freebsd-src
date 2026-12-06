@@ -19,6 +19,7 @@ SUBDIR.yes+=	loader_simp
 SUBDIR.${MK_LOADER_PXEBOOT}+=	pxeldr
 
 SUBDIR.${MK_LOADER_ZFS}+=	gptzfsboot
+SUBDIR.${MK_HAMMER2}+=	gpthammer2boot
 
 .if defined(PXEBOOT_DEFAULT_INTERP)
 L=${PXEBOOT_DEFAULT_INTERP}

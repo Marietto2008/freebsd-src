@@ -1,0 +1,63 @@
+.\" SPDX-License-Identifier: BSD-2-Clause
+.\"
+.\" Copyright (c) 2026 Marietto
+.\"
+.Dd December 6, 2026
+.Dt GPTHAMMER2BOOT 8 i386
+.Os
+.Sh NAME
+.Nm gpthammer2boot
+.Nd GPT bootcode for HAMMER2 on BIOS-based computers
+.Sh DESCRIPTION
+.Nm
+is used on BIOS-based computers to boot from a HAMMER2 volume on a disk with
+a GPT partition table.
+It is installed in a
+.Cm freebsd-boot
+partition with
+.Xr gpart 8 ,
+together with
+.Pa /boot/pmbr :
+.Pp
+.Dl "gpart bootcode -b /boot/pmbr -p /boot/gpthammer2boot -i 1 ada0"
+.Pp
+.Nm
+looks at the partitions of the boot disk in order and boots from the first
+one that holds a HAMMER2 volume with a bootable PFS: the PFS named by the
+.Va hammer2_be
+loader variable if it is set and exists, else
+.Dq ROOT .
+It loads
+.Pa /boot/loader
+from that PFS and passes the partition on, so that
+.Xr loader 8
+boots the same volume.
+.Pp
+If the partition is encrypted with
+.Xr geli 8
+and the
+.Fl g
+flag was given to
+.Cm geli init ,
+.Nm
+asks for the passphrase and passes the keys to the loader and the kernel.
+.Pp
+As
+.Xr gptzfsboot 8 ,
+.Nm
+reads
+.Pa /boot.config
+and accepts a boot prompt; a
+.Cm hammer2: Ns Ar disk Ns Cm @ Ns Ar pfs Ns Cm \&:
+prefix selects another volume or PFS.
+.Sh SEE ALSO
+.Xr gpart 8 ,
+.Xr gptboot 8 ,
+.Xr gptzfsboot 8 ,
+.Xr hammer2 8 ,
+.Xr hammer2be 8 ,
+.Xr loader 8
+.Sh HISTORY
+.Nm
+appeared in the HAMMER2 root work for
+.Fx 16.0 .
