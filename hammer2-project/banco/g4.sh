@@ -10,6 +10,9 @@
 # VNC (porta del framebuffer, solo su localhost; default 5926: visore «vncviewer localhost:26»),
 # DISCO2 (un secondo disco virtio-blk, vtbd1 nella VM; P6 tappa 3: l'immagine scritta da makefs/h2u),
 # DISCO3/DISCO4 (vtbd2/vtbd3), NOCACHE=1 (dischi aggiuntivi con O_DIRECT sull'host).
+# 06/12: <immagine> e DISCO2-4 possono essere il disco FISICO di prova, solo /dev/ada2 con il seriale
+# <DISK-IDENT> (Hitachi, dato dall'utente); qualunque altro dispositivo viene rifiutato. Con un dispositivo
+# le variabili UEFI stanno in registri/<nome>.uefi-vars (VARS= per sceglierne altre).   [claude]
 set -eu
 H=/mnt/linuxulator2/vm/hammer2
 NOME=h2uefi
@@ -38,24 +41,35 @@ avvia) ;;
 *) sed -n '2,9p' "$0"; exit 2 ;;
 esac
 IMG=${2:?immagine}
-[ -f "$IMG" ] || { echo "manca $IMG"; exit 1; }
+SERIALE_PROVA=<DISK-IDENT>
+disco_ok() {	# file regolare, oppure il disco fisico di prova controllato per seriale
+	if [ -f "$1" ]; then return 0; fi
+	[ -c "$1" ] || { echo "manca $1"; return 1; }
+	case "$1" in /dev/ada2) ;; *) echo "$1: solo /dev/ada2 e' ammesso come disco fisico"; return 1;; esac
+	s=$(diskinfo -v "$1" 2>/dev/null | awk '/Disk ident/ {print $1}')
+	[ "$s" = "$SERIALE_PROVA" ] || { echo "$1 ha il seriale '$s', non $SERIALE_PROVA: non lo uso"; return 1; }
+}
+disco_ok "$IMG" || exit 1
+# il disco fisico porta nella VM il suo seriale vero (diskinfo -v lo mostra, cifra_disco.sh lo controlla)
+seriale() { [ -c "$1" ] && echo ",ser=$SERIALE_PROVA" || true; }
 FW=/usr/local/share/uefi-firmware
-VARS=$IMG.uefi-vars	# variabili UEFI della VM, accanto all'immagine
+if [ -c "$IMG" ]; then VARS=${VARS:-$REG/${IMG##*/}.uefi-vars}
+else VARS=${VARS:-$IMG.uefi-vars}; fi	# variabili UEFI della VM, accanto all'immagine
 [ -f "$VARS" ] || cp "$FW/BHYVE_UEFI_VARS.fd" "$VARS"
 [ -z "$(pid_bhyve)" ] || { echo "$NOME gira gia'"; exit 1; }
 NET="-s 4,virtio-net,$TAP,mac=$MAC"
 D2=""
 if [ -n "${DISCO2:-}" ]; then
-	[ -f "$DISCO2" ] || { echo "manca $DISCO2"; exit 1; }
-	D2="-s 5,virtio-blk,$DISCO2${NOCACHE:+,nocache}"
+	disco_ok "$DISCO2" || exit 1
+	D2="-s 5,virtio-blk,$DISCO2${NOCACHE:+,nocache}$(seriale "$DISCO2")"
 fi
 # DISCO3, DISCO4: altri due dischi (vtbd2, vtbd3) per il confronto delle prestazioni; NOCACHE=1 li apre tutti
 # (DISCO2 compreso) con O_DIRECT, senza la cache dell'host.   [claude 03/12/2026]
 for n in 3 4; do
 	eval "d=\${DISCO$n:-}"
 	[ -n "$d" ] || continue
-	[ -f "$d" ] || { echo "manca $d"; exit 1; }
-	D2="$D2 -s $((n + 3)),virtio-blk,$d${NOCACHE:+,nocache}"
+	disco_ok "$d" || exit 1
+	D2="$D2 -s $((n + 3)),virtio-blk,$d${NOCACHE:+,nocache}$(seriale "$d")"
 done
 if [ "${RETE:-si}" = no ]; then
 	NET=""
@@ -83,7 +97,7 @@ fi
 sudo -n stty -f "$CONS_B" -a | grep -q -- ' -echo ' || { echo "eco della console acceso: non avvio"; exit 1; }
 distruggi
 sudo -n daemon -o "$REG/g4-bhyve-$TS.log" bhyve -c "$CPU" -m "$MEM" -H -w \
-	-s 0,hostbridge -s 3,virtio-blk,"$IMG" $D2 $NET -s 31,lpc \
+	-s 0,hostbridge -s 3,virtio-blk,"$IMG$(seriale "$IMG")" $D2 $NET -s 31,lpc \
 	-s 29,fbuf,tcp=127.0.0.1:"${VNC:-5926}",w=1024,h=768 -s 30,xhci,tablet \
 	-l com1,"$CONS_A" -l bootrom,"$FW/BHYVE_UEFI_CODE.fd","$VARS" "$NOME" </dev/null >/dev/null 2>&1
 echo "$NOME avviata"
