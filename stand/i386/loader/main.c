@@ -49,6 +49,12 @@
 #include <sys/zfs_bootenv.h>
 #include "libzfs.h"
 #endif
+#ifdef LOADER_HAMMER2_SUPPORT
+#include "libhammer2.h"
+
+static void		i386_hammer2_probe(void);
+static bool		i386_hammer2_currdev(const char *devname);
+#endif
 
 _Static_assert(sizeof(struct bootargs) == BOOTARGS_SIZE, "Bootarg size bad");
 _Static_assert(offsetof(struct bootargs, bootinfo) == BA_BOOTINFO, "BA_BOOTINFO");
@@ -80,6 +86,9 @@ struct arch_switch	archsw = {		/* MI/MD interface boundary */
 	.arch_hypervisor = x86_hypervisor,
 #ifdef LOADER_ZFS_SUPPORT
 	.arch_zfs_probe = i386_zfs_probe,
+#endif
+#ifdef LOADER_HAMMER2_SUPPORT
+	.arch_hammer2_probe = i386_hammer2_probe,
 #endif
 };
 
@@ -385,6 +394,12 @@ extract_currdev(void)
 	if (new_currdev.dd.d_dev->dv_type == DEVT_ZFS)
 		init_zfs_boot_options(devformat(&new_currdev.dd));
 #endif
+#ifdef LOADER_HAMMER2_SUPPORT
+	/* The boot partition (from gpthammer2boot) holds a HAMMER2 volume. */
+	if (new_currdev.dd.d_dev->dv_type == DEVT_DISK &&
+	    i386_hammer2_currdev(devformat(&new_currdev.dd)))
+		return;
+#endif
 
 	set_currdev(devformat(&new_currdev.dd));
 }
@@ -455,5 +470,52 @@ i386_zfs_probe(void)
 		    dev.dd.d_unit);
 		zfs_probe_dev(devname, NULL, true);
 	}
+}
+#endif
+
+#ifdef LOADER_HAMMER2_SUPPORT
+/* Register the HAMMER2 volumes on the partitions of the BIOS disks. */
+static void
+i386_hammer2_probe(void)
+{
+	char devname[32];
+	struct i386_devdesc dev;
+	int part;
+
+	dev.dd.d_dev = &bioshd;
+	for (dev.dd.d_unit = 0; bd_unit2bios(&dev) >= 0; dev.dd.d_unit++) {
+		for (part = 1; part <= 16; part++) {
+			snprintf(devname, sizeof(devname), "%s%dp%d:",
+			    bioshd.dv_name, dev.dd.d_unit, part);
+			(void)hammer2_probe_dev(devname);
+		}
+	}
+}
+
+/*
+ * devname ("disk0p2:") is the boot partition.  If it holds a HAMMER2 volume,
+ * boot its hammer2_be PFS, else ROOT, as loader.efi does (D9): currdev
+ * becomes hammer2:disk0p2@<pfs>:.  If the volume has neither PFS, say so and
+ * fall back to the partition itself.
+ */
+static bool
+i386_hammer2_currdev(const char *devname)
+{
+	char disk[DEV_DEVLEN], pfs[HAMMER2_PFSNAMELEN + 1];
+	char spec[sizeof("hammer2:") + DEV_DEVLEN + HAMMER2_PFSNAMELEN + 2];
+
+	if (hammer2_probe_dev(devname) != 0)
+		return (false);
+	strlcpy(disk, devname, sizeof(disk));
+	if (disk[0] != '\0' && disk[strlen(disk) - 1] == ':')
+		disk[strlen(disk) - 1] = '\0';
+	if (hammer2_boot_pfs(disk, pfs, sizeof(pfs)) != 0) {
+		printf("hammer2: %s has no bootable PFS\n", disk);
+		return (false);
+	}
+	snprintf(spec, sizeof(spec), "hammer2:%s@%s:", disk, pfs);
+	printf("Setting currdev to %s\n", spec);
+	set_currdev(spec);
+	return (true);
 }
 #endif

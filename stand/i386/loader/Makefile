@@ -14,6 +14,10 @@ LOADER_MD_SUPPORT?=	yes
 
 .include <bsd.init.mk>
 
+.if ${MK_HAMMER2} != "no"
+LOADER_HAMMER2_SUPPORT?=	yes
+.endif
+
 LOADER?=	loader_${LOADER_INTERP}
 PROG=		${LOADER}.sym
 INTERNALPROG=

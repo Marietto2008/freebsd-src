@@ -27,6 +27,9 @@
 #include <stand.h>
 #include <bootstrap.h>
 #include "libi386/libi386.h"
+#ifdef LOADER_HAMMER2_SUPPORT
+#include "libhammer2.h"
+#endif
 #if defined(LOADER_ZFS_SUPPORT)
 #include "libzfs.h"
 #endif
@@ -59,6 +62,9 @@ struct devsw *devsw[] = {
 #if defined(LOADER_ZFS_SUPPORT)
     &zfs_dev,
 #endif
+#if defined(LOADER_HAMMER2_SUPPORT)
+    &hammer2_dev,
+#endif
     NULL
 };
 
@@ -66,6 +72,9 @@ struct fs_ops *file_system[] = {
 #if defined(LOADER_ZFS_SUPPORT)
     &zfs_fsops,
     &zstdfs_fsops,
+#endif
+#if defined(LOADER_HAMMER2_SUPPORT)
+    &hammer2_fsops,
 #endif
 #if defined(LOADER_UFS_SUPPORT)
     &ufs_fsops,
