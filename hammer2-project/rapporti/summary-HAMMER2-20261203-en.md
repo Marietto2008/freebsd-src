@@ -10,6 +10,9 @@ HAMMER2 as the root filesystem of FreeBSD 16
 3 December 2026
 
 
+Update, 6 December 2026. Three limits listed below no longer hold. BIOS boot now works: a new first stage, gpthammer2boot (derived from gptzfsboot), and the HAMMER2 reader in libsa32 for the BIOS loader (commits 4c0c3d1dd, 6b017cb60, 0b1fc1e46). A HAMMER2 root inside GELI (geli init -g) boots with UEFI and with BIOS, with no code changes for GELI: the loader asks for the passphrase once and hands the key to the kernel. It ran on real hardware: one physical disk with an EFI partition, a freebsd-boot partition and the GELI partition booted a PC with its own firmware, once in UEFI mode and once in legacy (CSM) mode. Root on gmirror (two disks) was tested too: it boots, runs degraded with one disk missing and resynchronizes afterwards; it gives redundancy, not self-healing. The lines below that changed are marked "(updated 6 December)"; the rest is the text of 3 December.
+
+
 FreeBSD 16-CURRENT now boots from an EFI partition plus a single HAMMER2 volume, with snapshots and boot environments, without a single line of ZFS code. 
 
 
@@ -239,16 +242,16 @@ The result is a complete root filesystem, entirely BSD-licensed, with robustness
 Weaknesses and limits
 
 
-    The biggest limit is age: this is thirteen-day-old code, tested only in virtual machines and never used in production.
+    The biggest limit is age: this is thirteen-day-old code, tested almost only in virtual machines (real hardware since 6 December, for booting only) and never used in production.
 
 
-    Never on real hardware. Everything ran in bhyve. There is no dedicated disk for a bare-metal run, so none is planned. 
+    Little real hardware (updated 6 December). Almost everything ran in bhyve. Only boot has been tested on real hardware: one PC, one disk, UEFI and BIOS. 
 
 
-    amd64 only, UEFI only. arm64 was excluded by choice; there is no BIOS boot.
+    amd64 only (updated 6 December). arm64 was excluded by choice. UEFI and BIOS boot both work, also with root inside GELI. On a BIOS-only disk (no EFI partition) a boot environment can be chosen from the loader menu, but hammer2be activate cannot make the choice persistent yet.
 
 
-    One disk, no self-healing. Checksums detect a corrupted block but cannot repair it from a copy; mirroring and RAID are possible only with GEOM underneath the filesystem (not tested).
+    One disk, no self-healing. Checksums detect a corrupted block but cannot repair it from a copy; mirroring and RAID are possible only with GEOM underneath the filesystem (updated 6 December: root on gmirror tested, including degraded boot and resynchronization).
 
 
     Space is freed later. Deleting a file does not return the space at once: it needs bulkfree, which periodic runs daily and which may need two passes.
@@ -263,7 +266,7 @@ Weaknesses and limits
     Few eyes. HAMMER2 has a small community: few users, few reviewers, little experience gathered on FreeBSD.
 
 
-    Open checks. V1, V4 and V8 of the brief and the package build on the root were closed on 3 December and found three more defects, now fixed. V3 needs real firmware and will not be done.
+    Open checks. V1, V4 and V8 of the brief and the package build on the root were closed on 3 December and found three more defects, now fixed. V3 needs real firmware; a test disk now exists, but V3 is still to be done (updated 6 December).
 
 
 Pros and cons compared with UFS and ZFS
@@ -286,7 +289,7 @@ HAMMER2 offers almost everything ZFS boot environments provide, under a BSD lice
 
     Compression | No | Yes | Yes (LZ4, zlib)
 
-    Redundancy | With GEOM underneath | Built in (mirror, RAIDZ) | With GEOM underneath (not tested)
+    Redundancy | With GEOM underneath | Built in (mirror, RAIDZ) | With GEOM underneath (gmirror tested)
 
     Sending snapshots to other machines | No | Yes (send/receive) | No
 

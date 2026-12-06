@@ -2,6 +2,8 @@
 
 3 dicembre 2026
 
+> **Aggiornamento del 6 dicembre 2026.** Tre limiti elencati sotto non valgono più. L'avvio BIOS funziona: nuovo primo stadio gpthammer2boot (derivato da gptzfsboot) e lettore HAMMER2 in libsa32 per il loader BIOS (commit 4c0c3d1dd, 6b017cb60, 0b1fc1e46). Una radice HAMMER2 dentro GELI (`geli init -g`) si avvia con UEFI e con BIOS, senza modifiche al codice per GELI: il loader chiede la passphrase una volta e passa la chiave al kernel. È girata su hardware vero: un disco fisico con partizione EFI, partizione freebsd-boot e partizione GELI ha avviato un PC con il suo firmware, una volta in modo UEFI e una in modo legacy (CSM). Provata anche la radice su gmirror (due dischi): si avvia, funziona degradata con un disco mancante e poi si risincronizza; dà ridondanza, non autoriparazione. Le righe cambiate sono segnate «(aggiornato il 6 dicembre)»; il resto è il testo del 3 dicembre.
+
 FreeBSD 16-CURRENT ora si avvia da una partizione EFI più un solo volume HAMMER2, con snapshot e boot environment, senza una riga di codice ZFS. Il lavoro è durato dal 21/11 al 03/12/2026: sei fasi a gate, tutte superate, più soak e interoperabilità con DragonFly.
 
 ## Perché l'abbiamo fatto
@@ -97,11 +99,11 @@ Il risultato è una radice completa, tutta a licenza BSD, con una robustezza mis
 
 ## Punti deboli e limiti
 
-Il limite più grande è l'età: è codice di tredici giorni, provato solo in macchine virtuali e mai usato in produzione.
+Il limite più grande è l'età: è codice di tredici giorni, provato quasi solo in macchine virtuali (su hardware vero dal 6 dicembre, solo l'avvio) e mai usato in produzione.
 
-- **Mai su hardware vero.** Tutto è girato in bhyve. La corsa sul disco dedicato è pronta ma non fatta (è distruttiva e serve il consenso).
-- **Solo amd64 e solo UEFI.** arm64 è stato escluso per scelta; l'avvio BIOS non c'è.
-- **Un solo disco, nessuna autoriparazione.** I checksum scoprono un blocco corrotto ma non possono ripararlo da una copia; mirror e RAID sono possibili solo con GEOM sotto il filesystem (non provato).
+- **Poco hardware vero** (aggiornato il 6 dicembre). Quasi tutto è girato in bhyve. Su hardware vero è provato solo l'avvio: un PC, un disco, UEFI e BIOS.
+- **Solo amd64** (aggiornato il 6 dicembre). arm64 è stato escluso per scelta. L'avvio UEFI e quello BIOS funzionano, anche con la radice dentro GELI. Su un disco solo BIOS (senza partizione EFI) un boot environment si sceglie dal menu del loader, ma hammer2be activate non può ancora rendere la scelta permanente.
+- **Un solo disco, nessuna autoriparazione.** I checksum scoprono un blocco corrotto ma non possono ripararlo da una copia; mirror e RAID sono possibili solo con GEOM sotto il filesystem (aggiornato il 6 dicembre: radice su gmirror provata, compresi l'avvio degradato e la risincronizzazione).
 - **Lo spazio si libera in differita.** Cancellare un file non restituisce subito lo spazio: serve bulkfree, che periodic lancia ogni giorno e che può richiedere due passate.
 - **Nessuna misura di prestazioni.** Non c'è ancora un confronto di velocità e di memoria con UFS e ZFS.
 - **Un fork da mantenere.** Le correzioni non sono ancora state proposte a monte (FreeBSD, kusumi, DragonFly). Finché restano qui, ogni aggiornamento del port o di FreeBSD main va riportato a mano.
@@ -120,7 +122,7 @@ HAMMER2 offre quasi tutto ciò che serve dei boot environment di ZFS con una lic
 | Snapshot | Per dump e fsck in background | Sì | Sì, anche per PFS |
 | Checksum dei dati | No (solo metadati) | Sì, con riparazione dalle copie | Sì, rileva ma non ripara |
 | Compressione | No | Sì | Sì (LZ4, zlib) |
-| Ridondanza | Con GEOM sotto | Integrata (mirror, RAIDZ) | Con GEOM sotto (non provato) |
+| Ridondanza | Con GEOM sotto | Integrata (mirror, RAIDZ) | Con GEOM sotto (gmirror provato) |
 | Invio di snapshot ad altre macchine | No | Sì (send/receive) | No |
 | Spazio dopo una cancellazione | Libero subito | Libero subito | Dopo bulkfree |
 | Anni di uso su FreeBSD | Decenni | Oltre quindici | Tredici giorni (anni su DragonFly) |
