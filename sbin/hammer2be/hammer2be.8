@@ -24,7 +24,7 @@
 .\" OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 .\" SUCH DAMAGE.
 .\"
-.Dd December 1, 2026
+.Dd December 6, 2026
 .Dt HAMMER2BE 8
 .Os
 .Sh NAME
@@ -74,6 +74,31 @@ on the EFI system partition, or
 if it is not set, and passes the kernel
 .Va vfs.root.mountfrom
 .Dq hammer2:/dev/hammer2id/ Ns Ar fsid Ns @ Ns Ar pfs .
+The BIOS loader, started by
+.Xr gpthammer2boot 8 ,
+has no EFI system partition to read: it takes
+.Va hammer2_be
+from the last sector of the
+.Cm freebsd-boot
+partition of the boot disk, which
+.Nm
+writes on every such partition of the disks under the root volume, through
+.Xr geli 8 ,
+.Xr gmirror 8
+or a label.
+.Xr gpart 8
+.Cm bootcode
+writes only the size of the boot code, so that sector stays; a sector that
+is neither empty nor written by
+.Nm
+is left alone.
+The partition must therefore be larger than the boot code:
+.Xr bsdinstall 8
+and
+.Dl gpart add -t freebsd-boot -s 512k
+make it so, while
+.Xr mkimg 1
+sizes it to the boot code.
 .Pp
 A
 .Ar name
@@ -88,10 +113,11 @@ and
 .Pa loader.env
 is read like a kernel command line and its values are not quoted.
 .Pp
-The EFI system partition must be mounted on
+For UEFI boots, the EFI system partition must be mounted on
 .Pa /boot/efi ,
 or on the directory given with
 .Fl E .
+A disk that boots only from BIOS needs no EFI system partition.
 .Bl -tag -width "activate"
 .It Cm list
 List the boot environments.
@@ -114,7 +140,10 @@ Make the next boots use
 writing
 .Va hammer2_be
 to
-.Pa loader.env .
+.Pa loader.env ,
+if the EFI system partition is mounted, and to the
+.Cm freebsd-boot
+partitions, if there are any.
 FAT has no atomic rename, so
 .Pa loader.env
 is kept at 512 bytes, padded with newlines, and rewritten in place: a single
@@ -124,12 +153,19 @@ With
 .Fl t ,
 use
 .Ar name
-for the next boot only: it is written to
+for the next boot only, with the boot method in use
+.Pq Va machdep.bootmethod .
+After a UEFI boot it is written to
 .Pa /efi/freebsd/loader.env.next
 and the
 .Va NextLoaderEnv
 UEFI variable points the loader to it; the loader deletes the variable when
 it reads it.
+After a BIOS boot it is written as
+.Va hammer2_be_once
+to the
+.Cm freebsd-boot
+partitions, and the BIOS loader removes it before it boots.
 .It Cm destroy
 Destroy the PFS of
 .Ar name .
@@ -174,6 +210,7 @@ If it works, keep it:
 .Dl hammer2be activate upgrade
 .Sh SEE ALSO
 .Xr efivar 8 ,
+.Xr gpthammer2boot 8 ,
 .Xr hammer2 8 ,
 .Xr loader.efi 8
 .Sh BUGS

@@ -52,8 +52,14 @@
 #ifdef LOADER_HAMMER2_SUPPORT
 #include "libhammer2.h"
 
+#include "part.h"
+
 static void		i386_hammer2_probe(void);
 static bool		i386_hammer2_currdev(const char *devname);
+static void		i386_hammer2_bootenv(int unit);
+#endif
+#ifdef LOADER_GELI_SUPPORT
+static const char	*i386_geli_bootdisk(void);
 #endif
 
 _Static_assert(sizeof(struct bootargs) == BOOTARGS_SIZE, "Bootarg size bad");
@@ -249,6 +255,7 @@ main(void)
 
 	if (gbdata != NULL)
 		import_geli_boot_data(gbdata);
+	geli_probe_begin(i386_geli_bootdisk);
 #endif /* LOADER_GELI_SUPPORT */
 
 	devinit();
@@ -272,6 +279,9 @@ main(void)
 	printf("\n%s", bootprog_info);
 
 	extract_currdev();		/* set $currdev and $loaddev */
+#ifdef LOADER_GELI_SUPPORT
+	geli_probe_end();
+#endif
 	autoload_font(true);
     
 	bios_getsmap();
@@ -396,9 +406,11 @@ extract_currdev(void)
 #endif
 #ifdef LOADER_HAMMER2_SUPPORT
 	/* The boot partition (from gpthammer2boot) holds a HAMMER2 volume. */
-	if (new_currdev.dd.d_dev->dv_type == DEVT_DISK &&
-	    i386_hammer2_currdev(devformat(&new_currdev.dd)))
-		return;
+	if (new_currdev.dd.d_dev->dv_type == DEVT_DISK) {
+		i386_hammer2_bootenv(new_currdev.dd.d_unit);
+		if (i386_hammer2_currdev(devformat(&new_currdev.dd)))
+			return;
+	}
 #endif
 
 	set_currdev(devformat(&new_currdev.dd));
@@ -493,6 +505,133 @@ i386_hammer2_probe(void)
 }
 
 /*
+ * The boot environment for BIOS boots.  There is no ESP and no UEFI variable,
+ * so hammer2be(8) keeps it in the last sector of the freebsd-boot partition
+ * of the boot disk, which gpart bootcode does not touch: text lines after
+ * H2BE_MAGIC, hammer2_be=<PFS> and, for the next boot only,
+ * hammer2_be_once=<PFS>.  The once line is removed here, before the boot, as
+ * loader.efi deletes NextLoaderEnv.
+ */
+#define	H2BE_MAGIC	"# hammer2be\n"
+#define	H2BE_VAR	"hammer2_be="
+#define	H2BE_ONCE	"hammer2_be_once="
+
+struct h2be_disk {
+	int		fd;
+	u_int		secsz;
+	bool		found;
+	uint64_t	last;		/* last sector of freebsd-boot */
+};
+
+static int
+h2be_read(void *arg, void *buf, size_t blocks, uint64_t offset)
+{
+	struct h2be_disk *d = arg;
+	size_t len = blocks * d->secsz;
+
+	if (lseek(d->fd, offset * d->secsz, SEEK_SET) < 0 ||
+	    read(d->fd, buf, len) != (ssize_t)len)
+		return (EIO);
+	return (0);
+}
+
+static int
+h2be_part(void *arg, const char *name __unused,
+    const struct ptable_entry *part)
+{
+	struct h2be_disk *d = arg;
+
+	if (part->type == PART_FREEBSD_BOOT && !d->found) {
+		d->found = true;
+		d->last = part->end;
+	}
+	return (0);
+}
+
+/* The value of var in the sector buf, if it is a valid PFS name. */
+static bool
+h2be_value(const char *buf, const char *var, char *val, size_t size)
+{
+	const char *p;
+	size_t n;
+
+	for (p = buf; p != NULL && *p != '\0'; p = strchr(p, '\n')) {
+		if (*p == '\n')
+			p++;
+		if (strncmp(p, var, strlen(var)) != 0)
+			continue;
+		p += strlen(var);
+		for (n = 0; p[n] != '\n' && p[n] != '\0'; n++)
+			if (!isalnum((unsigned char)p[n]) && p[n] != '.' &&
+			    p[n] != '_' && p[n] != '-')
+				return (false);
+		if (n == 0 || n >= size)
+			return (false);
+		memcpy(val, p, n);
+		val[n] = '\0';
+		return (true);
+	}
+	return (false);
+}
+
+static void
+i386_hammer2_bootenv(int unit)
+{
+	struct h2be_disk d;
+	struct ptable *table;
+	char name[DEV_DEVLEN], *buf;
+	char be[HAMMER2_PFSNAMELEN + 1], once[HAMMER2_PFSNAMELEN + 1];
+	uint64_t mediasz;
+	bool haveb;
+	int n;
+
+	snprintf(name, sizeof(name), "%s%d:", bioshd.dv_name, unit);
+	if ((d.fd = open(name, O_RDWR)) < 0)
+		return;
+	buf = NULL;
+	if (ioctl(d.fd, DIOCGSECTORSIZE, &d.secsz) != 0 ||
+	    ioctl(d.fd, DIOCGMEDIASIZE, &mediasz) != 0 ||
+	    d.secsz < 512 || d.secsz > 4096)
+		goto out;
+	d.found = false;
+	if ((table = ptable_open(&d, mediasz / d.secsz, d.secsz,
+	    h2be_read)) == NULL)
+		goto out;
+	ptable_iterate(table, &d, h2be_part);
+	ptable_close(table);
+	if (!d.found || (buf = malloc(d.secsz + 1)) == NULL ||
+	    h2be_read(&d, buf, 1, d.last) != 0)
+		goto out;
+	buf[d.secsz] = '\0';
+	if (strncmp(buf, H2BE_MAGIC, strlen(H2BE_MAGIC)) != 0)
+		goto out;
+	haveb = h2be_value(buf, H2BE_VAR, be, sizeof(be));
+	if (h2be_value(buf, H2BE_ONCE, once, sizeof(once))) {
+		/* the next boots go back to hammer2_be */
+		n = snprintf(buf, d.secsz, "%s", H2BE_MAGIC);
+		if (haveb)
+			n += snprintf(buf + n, d.secsz - n, "%s%s\n",
+			    H2BE_VAR, be);
+		memset(buf + n, '\n', d.secsz - n);
+		if (lseek(d.fd, d.last * d.secsz, SEEK_SET) < 0 ||
+		    write(d.fd, buf, d.secsz) != (ssize_t)d.secsz) {
+			printf("hammer2: cannot clear the one-shot boot "
+			    "environment %s: not booting it\n", once);
+		} else {
+			printf("hammer2: boot environment %s, this boot "
+			    "only\n", once);
+			setenv("hammer2_be", once, 1);
+			goto out;
+		}
+	}
+	if (haveb)
+		setenv("hammer2_be", be, 1);
+out:
+	free(buf);
+	close(d.fd);
+}
+
+/*
  * devname ("disk0p2:") is the boot partition.  If it holds a HAMMER2 volume,
  * boot its hammer2_be PFS, else ROOT, as loader.efi does (D9): currdev
  * becomes hammer2:disk0p2@<pfs>:.  If the volume has neither PFS, say so and
@@ -517,5 +656,23 @@ i386_hammer2_currdev(const char *devname)
 	printf("Setting currdev to %s\n", spec);
 	set_currdev(spec);
 	return (true);
+}
+#endif
+
+#ifdef LOADER_GELI_SUPPORT
+/* The BIOS disk we were booted from ("disk0"), for geli_probe_begin(). */
+static const char *
+i386_geli_bootdisk(void)
+{
+	static char name[DEV_DEVLEN];
+	int unit;
+
+	if (name[0] != '\0')
+		return (name);
+	if (initial_bootinfo == NULL ||
+	    (unit = bd_bios2unit(initial_bootinfo->bi_bios_dev)) < 0)
+		return (NULL);
+	snprintf(name, sizeof(name), "%s%d", bioshd.dv_name, unit);
+	return (name);
 }
 #endif

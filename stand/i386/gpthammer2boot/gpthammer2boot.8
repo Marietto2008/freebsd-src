@@ -23,15 +23,20 @@ together with
 .Pp
 .Nm
 looks at the partitions of the boot disk in order and boots from the first
-one that holds a HAMMER2 volume with a bootable PFS: the PFS named by the
-.Va hammer2_be
-loader variable if it is set and exists, else
-.Dq ROOT .
+one that holds a HAMMER2 volume with a
+.Dq ROOT
+PFS.
 It loads
 .Pa /boot/loader
 from that PFS and passes the partition on, so that
 .Xr loader 8
 boots the same volume.
+The loader then boots the boot environment chosen with
+.Xr hammer2be 8 ,
+which it reads from the last sector of the
+.Cm freebsd-boot
+partition, or
+.Dq ROOT .
 .Pp
 If the partition is encrypted with
 .Xr geli 8

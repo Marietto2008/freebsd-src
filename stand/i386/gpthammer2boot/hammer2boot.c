@@ -16,8 +16,9 @@
 /*
  * hammer2boot.c -- gpthammer2boot: the BIOS second stage for a HAMMER2 root,
  * derived from zfsboot.c (gptzfsboot).  It finds the first partition of the
- * boot disk that holds a HAMMER2 volume with a bootable PFS (hammer2_be, else
- * ROOT, as the loaders do), loads /boot/loader from it and passes the
+ * boot disk that holds a HAMMER2 volume with a bootable PFS (ROOT: nothing
+ * sets hammer2_be this early; the loader applies the boot environment chosen
+ * with hammer2be(8)), loads /boot/loader from it and passes the
  * partition and the GELI keys on.  GELI-encrypted partitions are attached
  * through devopen(), which asks for the passphrase.
  *

@@ -29,10 +29,16 @@
  * hammer2be: boot environments on a HAMMER2 root (D12).
  *
  * A boot environment is a PFS of the root volume called ROOT or
- * ROOT.<name>.  The loader boots the PFS named by hammer2_be in
+ * ROOT.<name>.  loader.efi boots the PFS named by hammer2_be in
  * /efi/freebsd/loader.env on the ESP, else ROOT.  A one-shot boot goes
  * through the NextLoaderEnv UEFI variable, which the loader deletes when it
  * reads it.
+ *
+ * The BIOS loader has neither: it reads the last sector of the
+ * freebsd-boot partition of the boot disk (BIOS_MAGIC, then hammer2_be= and
+ * hammer2_be_once= lines), and removes the hammer2_be_once line before it
+ * boots.  gpart bootcode writes only the size of the boot code, so that
+ * sector stays; a sector that is neither empty nor ours is never written.
  *
  * loader.env is parsed like a kernel command line (boot_parse_cmdline()):
  * it does not remove quotes, so the value is written bare, and BE names are
@@ -43,6 +49,7 @@
 #include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <sys/uio.h>
 
 #include <fs/hammer2/hammer2_disk.h>
@@ -53,6 +60,7 @@
 #include <errno.h>
 #include <efivar.h>
 #include <fcntl.h>
+#include <libgeom.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -67,10 +75,22 @@
 #define	ENV_VAR		"hammer2_be="
 #define	FREEBSD_GUID	"cfee69ad-a0de-47a9-93a8-f63106f8ae99"
 #define	NEXT_VAR	"NextLoaderEnv"
+#define	BIOS_MAGIC	"# hammer2be\n"
+#define	BIOS_ONCE	"hammer2_be_once="
+#define	BIOS_MAX	8		/* freebsd-boot partitions */
 
 static const char *esp = "/boot/efi";
 static char volspec[MNAMELEN];		/* the root volume, before '@' */
 static char runpfs[NAME_MAX + 1];	/* the running BE */
+static bool have_esp;			/* an ESP is mounted on esp */
+static bool bios_boot;			/* machdep.bootmethod is BIOS */
+static bool efi_part;			/* the disks have an efi partition */
+static int nbios;
+static struct bios_sector {
+	char	path[MAXPATHLEN];	/* /dev/ada0p2 */
+	off_t	off;			/* of its last sector */
+	u_int	size;
+} bios[BIOS_MAX];
 
 static void
 usage(void)
@@ -212,13 +232,20 @@ h2_mount(const char *pfs, const char *dir)
  * ESP
  */
 
-static void
-esp_check(void)
+static bool
+esp_mounted(void)
 {
 	struct statfs sf;
 
-	if (statfs(esp, &sf) != 0 || strcmp(sf.f_fstypename, "msdosfs") != 0 ||
-	    strcmp(sf.f_mntonname, esp) != 0)
+	return (statfs(esp, &sf) == 0 &&
+	    strcmp(sf.f_fstypename, "msdosfs") == 0 &&
+	    strcmp(sf.f_mntonname, esp) == 0);
+}
+
+static void
+esp_check(void)
+{
+	if (!have_esp)
 		errx(EX_UNAVAILABLE, "no ESP (msdosfs) mounted on %s; use -E",
 		    esp);
 }
@@ -371,13 +398,223 @@ next_set(bool on)
 		(void)efi_del_variable(guid, NEXT_VAR);
 }
 
-/* The PFS of the next normal boot (loader.env, else ROOT). */
+/*
+ * BIOS: the last sector of the freebsd-boot partitions of the disks under
+ * the root volume (through GELI, gmirror, a label: any GEOM class), as for
+ * gpart bootcode on each disk of a mirror.
+ */
+
+static const char *
+geom_cfg(struct gprovider *pp, const char *name)
+{
+	struct gconfig *gc;
+
+	LIST_FOREACH(gc, &pp->lg_config, lg_config)
+		if (strcmp(gc->lg_name, name) == 0)
+			return (gc->lg_val);
+	return (NULL);
+}
+
+static void
+bios_walk(struct gprovider *pp, int depth)
+{
+	struct ggeom *gp = pp->lg_geom;
+	struct gprovider *sib;
+	struct gconsumer *cp;
+	const char *type;
+	int i;
+
+	if (depth > 16)
+		return;
+	if (strcmp(gp->lg_class->lg_name, "PART") == 0) {
+		LIST_FOREACH(sib, &gp->lg_provider, lg_provider) {
+			type = geom_cfg(sib, "type");
+			if (type != NULL && strcmp(type, "efi") == 0)
+				efi_part = true;
+			if (type == NULL || strcmp(type, "freebsd-boot") != 0 ||
+			    sib->lg_sectorsize == 0 ||
+			    sib->lg_mediasize < (off_t)sib->lg_sectorsize ||
+			    nbios == BIOS_MAX)
+				continue;
+			for (i = 0; i < nbios; i++)
+				if (strcmp(bios[i].path + 5, sib->lg_name) == 0)
+					break;
+			if (i < nbios)
+				continue;
+			snprintf(bios[nbios].path, sizeof(bios[nbios].path),
+			    "/dev/%s", sib->lg_name);
+			bios[nbios].size = sib->lg_sectorsize;
+			bios[nbios].off = sib->lg_mediasize - sib->lg_sectorsize;
+			nbios++;
+		}
+		return;
+	}
+	LIST_FOREACH(cp, &gp->lg_consumer, lg_consumer)
+		if (cp->lg_provider != NULL)
+			bios_walk(cp->lg_provider, depth + 1);
+}
+
+static void
+bios_find(void)
+{
+	struct gmesh mesh;
+	struct gclass *cl;
+	struct ggeom *gp;
+	struct gprovider *pp;
+	const char *name;
+
+	name = volspec;
+	if (strncmp(name, "/dev/", 5) == 0)
+		name += 5;
+	if (geom_gettree(&mesh) != 0)
+		return;
+	LIST_FOREACH(cl, &mesh.lg_class, lg_class)
+		LIST_FOREACH(gp, &cl->lg_geom, lg_geom)
+			LIST_FOREACH(pp, &gp->lg_provider, lg_provider)
+				if (strcmp(pp->lg_name, name) == 0)
+					bios_walk(pp, 0);
+	geom_deletetree(&mesh);
+}
+
+/* Read the sector of b into buf; is it ours (1), empty (0), or else (-1)? */
+static int
+bios_load(const struct bios_sector *b, char *buf)
+{
+	u_int i;
+	int fd;
+
+	fd = open(b->path, O_RDONLY);
+	if (fd < 0 || pread(fd, buf, b->size, b->off) != (ssize_t)b->size)
+		err(EX_IOERR, "%s", b->path);
+	close(fd);
+	if (strncmp(buf, BIOS_MAGIC, sizeof(BIOS_MAGIC) - 1) == 0)
+		return (1);
+	for (i = 0; i < b->size; i++)
+		if (buf[i] != '\0')
+			return (-1);
+	return (0);
+}
+
+/* The value of var ("hammer2_be=") in sector buf, or "". */
+static void
+bios_value(const char *buf, u_int size, const char *var, char *pfs)
+{
+	const char *p, *nl, *end;
+	size_t n, vlen;
+
+	pfs[0] = '\0';
+	vlen = strlen(var);
+	end = buf + size;
+	for (p = buf; p < end; p = nl + 1) {
+		if ((nl = memchr(p, '\n', end - p)) == NULL)
+			break;
+		if ((size_t)(nl - p) > vlen && strncmp(p, var, vlen) == 0) {
+			n = nl - p - vlen;
+			if (n > NAME_MAX)
+				n = NAME_MAX;
+			memcpy(pfs, p + vlen, n);
+			pfs[n] = '\0';
+			return;
+		}
+	}
+}
+
+/* hammer2_be and hammer2_be_once from the first sector that is ours. */
+static bool
+bios_read(char *pfs, char *once)
+{
+	char buf[4096];
+	int i;
+
+	pfs[0] = once[0] = '\0';
+	for (i = 0; i < nbios; i++) {
+		if (bios[i].size > sizeof(buf) || bios_load(&bios[i], buf) != 1)
+			continue;
+		bios_value(buf, bios[i].size, ENV_VAR, pfs);
+		bios_value(buf, bios[i].size, BIOS_ONCE, once);
+		return (true);
+	}
+	return (false);
+}
+
+/* Write pfs ("" for none) and once ("" for none) to every sector. */
+static void
+bios_write(const char *pfs, const char *once)
+{
+	char buf[4096];
+	int fd, i, n, written = 0;
+
+	for (i = 0; i < nbios; i++) {
+		if (bios[i].size > sizeof(buf)) {
+			warnx("%s: sectors of %u bytes are not supported",
+			    bios[i].path, bios[i].size);
+			continue;
+		}
+		if (bios_load(&bios[i], buf) < 0) {
+			warnx("%s: the last sector is not empty (boot code?); "
+			    "not written", bios[i].path);
+			continue;
+		}
+		n = snprintf(buf, bios[i].size, "%s", BIOS_MAGIC);
+		if (pfs[0] != '\0')
+			n += snprintf(buf + n, bios[i].size - n, "%s%s\n",
+			    ENV_VAR, pfs);
+		if (once[0] != '\0')
+			n += snprintf(buf + n, bios[i].size - n, "%s%s\n",
+			    BIOS_ONCE, once);
+		memset(buf + n, '\n', bios[i].size - n);
+		fd = open(bios[i].path, O_WRONLY);
+		if (fd < 0 ||
+		    pwrite(fd, buf, bios[i].size, bios[i].off) !=
+		    (ssize_t)bios[i].size || fsync(fd) != 0)
+			err(EX_IOERR, "%s", bios[i].path);
+		close(fd);
+		written++;
+	}
+	if (written == 0)
+		errx(EX_IOERR, "no freebsd-boot partition could be written");
+}
+
+/*
+ * The PFS of the next normal boot: from the store of the boot method in
+ * use (BIOS sector or loader.env), else from the other one, else ROOT.
+ */
 static void
 reboot_pfs(char *pfs)
 {
-	env_read(ENV_FILE, pfs);
+	char once[NAME_MAX + 1];
+
+	pfs[0] = '\0';
+	if (nbios > 0 && (bios_boot || !have_esp))
+		(void)bios_read(pfs, once);
+	if (pfs[0] == '\0' && have_esp)
+		env_read(ENV_FILE, pfs);
 	if (pfs[0] == '\0')
 		strlcpy(pfs, BE_ROOT, NAME_MAX + 1);
+}
+
+/* The PFS of the one-shot boot of the boot method in use, or "". */
+static void
+once_pfs(char *pfs)
+{
+	char be[NAME_MAX + 1];
+
+	pfs[0] = '\0';
+	if (bios_boot) {
+		if (nbios > 0)
+			(void)bios_read(be, pfs);
+	} else if (have_esp)
+		next_read(pfs);
+}
+
+/* Some store for the BE choice must exist. */
+static void
+store_check(void)
+{
+	if (!have_esp && nbios == 0)
+		errx(EX_UNAVAILABLE, "no ESP (msdosfs) mounted on %s (use -E) "
+		    "and no freebsd-boot partition on the disks of %s", esp,
+		    volspec);
 }
 
 /*
@@ -392,9 +629,9 @@ cmd_list(void)
 	const char *mp;
 	int fd, n;
 
-	esp_check();
+	store_check();
 	reboot_pfs(rb);
-	next_read(nx);
+	once_pfs(nx);
 	fd = h2_fd("/");
 	printf("%-24s %-6s %s\n", "BE", "Active", "Mountpoint");
 	memset(&p, 0, sizeof(p));
@@ -486,7 +723,7 @@ cmd_create(int argc, char **argv)
 static int
 cmd_activate(int argc, char **argv)
 {
-	char pfs[NAME_MAX + 1];
+	char pfs[NAME_MAX + 1], rb[NAME_MAX + 1];
 	bool once = false;
 	int ch, fd;
 
@@ -504,18 +741,35 @@ cmd_activate(int argc, char **argv)
 	if (argc != 1)
 		usage();
 	be_pfs(argv[0], pfs);
-	esp_check();
+	store_check();
 	fd = h2_fd("/");
 	if (!pfs_exists(fd, pfs))
 		errx(EX_DATAERR, "%s: no such boot environment", pfs);
 	close(fd);
 	if (once) {
-		env_write(ENV_NEXT, pfs);
-		next_set(true);
+		/* the next boot uses the boot method of this one */
+		if (bios_boot) {
+			if (nbios == 0)
+				errx(EX_UNAVAILABLE, "booted from BIOS, but no "
+				    "freebsd-boot partition on the disks of %s",
+				    volspec);
+			reboot_pfs(rb);
+			bios_write(rb, pfs);
+		} else {
+			esp_check();
+			env_write(ENV_NEXT, pfs);
+			next_set(true);
+		}
 		printf("%s will be used for the next boot only\n", pfs);
 	} else {
-		env_write(ENV_FILE, pfs);
-		next_set(false);	/* a pending one-shot would win */
+		if (have_esp) {
+			env_write(ENV_FILE, pfs);
+			next_set(false);	/* a pending one-shot would win */
+		} else if (efi_part)
+			warnx("no ESP mounted on %s: UEFI boots will not use "
+			    "%s (use -E)", esp, pfs);
+		if (nbios > 0)
+			bios_write(pfs, "");
 		printf("%s will be used from the next boot\n", pfs);
 	}
 	return (0);
@@ -530,11 +784,11 @@ check_unused(const char *pfs)
 
 	if (strcmp(pfs, runpfs) == 0)
 		errx(EX_DATAERR, "%s is the running boot environment", pfs);
-	esp_check();
+	store_check();
 	reboot_pfs(rb);
 	if (strcmp(pfs, rb) == 0)
 		errx(EX_DATAERR, "%s is active for the next boots", pfs);
-	next_read(nx);
+	once_pfs(nx);
 	if (strcmp(pfs, nx) == 0)
 		errx(EX_DATAERR, "%s is set for the next boot", pfs);
 	if ((mp = pfs_mountpoint(pfs)) != NULL)
@@ -661,6 +915,8 @@ cmd_umount(int argc, char **argv)
 int
 main(int argc, char **argv)
 {
+	char method[16];
+	size_t len;
 	int ch;
 
 	while ((ch = getopt(argc, argv, "+E:")) != -1) {
@@ -679,6 +935,11 @@ main(int argc, char **argv)
 	optind = 1;
 	optreset = 1;
 	root_info();
+	have_esp = esp_mounted();
+	len = sizeof(method);
+	bios_boot = sysctlbyname("machdep.bootmethod", method, &len, NULL,
+	    0) == 0 && strcmp(method, "BIOS") == 0;
+	bios_find();
 	if (strcmp(argv[0], "list") == 0)
 		return (cmd_list());
 	if (strcmp(argv[0], "create") == 0)
