@@ -1034,10 +1034,6 @@ hammer2_inode_create_normal(hammer2_inode_t *pip, struct vattr *vap,
 	nip->meta.btime = nip->meta.ctime;
 	nip->meta.mode = vap->va_mode;
 	nip->meta.nlinks = nip->meta.type == HAMMER2_OBJTYPE_DIRECTORY ? 2 : 1;
-	if ((nip->meta.mode & S_ISGID) &&
-	    !groupmember(hammer2_inode_to_gid(nip), cred))
-		if (priv_check_cred(cred, PRIV_VFS_RETAINSUGID))
-			nip->meta.mode &= ~S_ISGID;
 
 	xuid = hammer2_to_unix_xid(&pip_uid);
 	xuid = vop_helper_create_uid(dip->pmp->mp, pip_mode, xuid, cred,
@@ -1051,6 +1047,20 @@ hammer2_inode_create_normal(hammer2_inode_t *pip, struct vattr *vap,
 		hammer2_guid_to_uuid(&nip->meta.gid, vap->va_gid);
 	else
 		nip->meta.gid = pip_gid;
+
+	/*
+	 * Drop S_ISGID if the creator is not a member of the new inode's
+	 * group, as ufs_makeinode() does.  This was checked before the group
+	 * was set, so against an unset (0) gid: a member of group 0 could
+	 * create a set-group-ID file for a group it is not in, and a member
+	 * of the right group lost the bit.  The privilege is
+	 * PRIV_VFS_SETGID, as in UFS, not PRIV_VFS_RETAINSUGID (chown(2)).
+	 * Same issue as DragonFly cb7c91339534 and FreeBSD-SA-26:94.tmpfs.
+	 */
+	if ((nip->meta.mode & S_ISGID) &&
+	    !groupmember(hammer2_inode_to_gid(nip), cred) &&
+	    priv_check_cred(cred, PRIV_VFS_SETGID))
+		nip->meta.mode &= ~S_ISGID;
 
 	/*
 	 * Regular files and softlinks allow a small amount of data to be
