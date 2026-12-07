@@ -87,6 +87,8 @@ unsigned int geli_nkeys(void);
 void geli_load_module(void);
 
 void geli_probe_begin(const char *(*bootdisk)(void));
+void geli_accept_noflag(bool on);
+bool geli_on_boot_disk(const char *devname);
 void geli_probe_end(void);
 bool geli_probe_skipped(const char *devname);
 

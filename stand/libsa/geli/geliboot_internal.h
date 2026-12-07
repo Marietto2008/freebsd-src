@@ -61,6 +61,7 @@ struct geli_dev {
 	struct g_eli_metadata	md;
 	int			keybuf_slot;
 	char                    *name; /* for prompting; it ends in ':' */
+	int			noflag;	/* no GELIBOOT: see geli_accept_noflag() */
 };
 
 int geliboot_crypt(u_int algo, geli_op_t  enc, u_char *data, size_t datasize,

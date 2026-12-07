@@ -389,6 +389,20 @@ geli_may_prompt(const char *devname)
 	return (false);
 }
 
+/*
+ * Is devname a partition of the disk we booted from?  Yes when the boot disk
+ * is not known: the BIOS second stage looks only at its own disk.
+ */
+bool
+geli_on_boot_disk(const char *devname)
+{
+	const char *disk;
+
+	if (geli_bootdisk == NULL || (disk = geli_bootdisk()) == NULL)
+		return (true);
+	return (geli_on_bootdisk(devname, disk));
+}
+
 static void
 geli_remember_skipped(const char *devname)
 {

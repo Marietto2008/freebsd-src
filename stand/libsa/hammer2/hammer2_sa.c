@@ -37,6 +37,10 @@
  * <disk>, and the file system serves only such devices.
  */
 
+#ifdef LOADER_GELI_SUPPORT
+#include "geliboot.h"
+#endif
+
 struct h2_sadev {
 	STAILQ_ENTRY(h2_sadev) d_link;
 	char		d_name[DEV_DEVLEN];	/* "disk0p2" */
@@ -118,7 +122,14 @@ hammer2_probe_dev(const char *devname)
 		free(d);
 		return (0);
 	}
+#ifdef LOADER_GELI_SUPPORT
+	/* a HAMMER2 root on the boot disk is encrypted without -g */
+	geli_accept_noflag(geli_on_boot_disk(devname));
+#endif
 	d->d_fd = open(devname, O_RDONLY);
+#ifdef LOADER_GELI_SUPPORT
+	geli_accept_noflag(false);
+#endif
 	if (d->d_fd < 0) {
 		free(d);
 		return (ENXIO);

@@ -119,6 +119,35 @@ geli_findkey(struct geli_dev *gdev, u_char *mkey)
 }
 
 /*
+ * A GELI provider without the GELIBOOT flag is ignored, as by every loader,
+ * unless the caller says it wants it: hammer2_probe_dev() does, for the
+ * partitions of the boot disk.  A HAMMER2 root is encrypted without -g, so
+ * that the loaders of other systems, which only look at GELIBOOT providers,
+ * do not stop their boot to ask for its passphrase; the loaders on its own
+ * disk still find it.
+ */
+static bool geli_noflag_ok;
+
+void
+geli_accept_noflag(bool on)
+{
+	geli_noflag_ok = on;
+}
+
+static struct geli_dev *
+geli_known(struct geli_dev *gdev)
+{
+	if (gdev == NULL || (gdev->noflag && !geli_noflag_ok))
+		return (NULL);
+	if (gdev->noflag == 1) {
+		printf("GELI: %s has no boot flag (geli -g): opened as the "
+		    "root of the boot disk\n", gdev->name);
+		gdev->noflag = 2;	/* say it once */
+	}
+	return (gdev);
+}
+
+/*
  * Read the last sector of a drive or partition and see if it is GELI encrypted.
  */
 struct geli_dev *
@@ -144,7 +173,7 @@ geli_taste(geli_readfunc readfunc, void *readpriv, daddr_t lastsector,
 	va_end(args);
 	SLIST_FOREACH(kdev, &known_devs_head, entries) {
 		if (strcmp(kdev->name, devname) == 0)
-			return (kdev->gdev);
+			return (geli_known(kdev->gdev));
 	}
 
         /* Determine whether the new device is geli-encrypted... */
@@ -182,10 +211,6 @@ geli_taste(geli_readfunc readfunc, void *readpriv, daddr_t lastsector,
 		}
 	}
 
-	if (!(md.md_flags & G_ELI_FLAG_GELIBOOT)) {
-		/* The GELIBOOT feature is not activated */
-		goto out;
-	}
 	if ((md.md_flags & G_ELI_FLAG_ONETIME)) {
 		/* Swap device, skip it. */
 		goto out;
@@ -202,6 +227,8 @@ geli_taste(geli_readfunc readfunc, void *readpriv, daddr_t lastsector,
 	gdev->keybuf_slot = -1;
 	gdev->md = md;
 	gdev->name = kdev->name;
+	/* without GELIBOOT, only for a caller that asks (geli_known()) */
+	gdev->noflag = (md.md_flags & G_ELI_FLAG_GELIBOOT) == 0;
 	eli_metadata_softc(&gdev->sc, &md, DEV_BSIZE,
 	    (lastsector + DEV_BSIZE) * DEV_BSIZE);
 	kdev->gdev = gdev;
@@ -209,7 +236,7 @@ out:
 	free(buf);
 	if (kdev == NULL)
 		return (NULL);
-	return (kdev->gdev);
+	return (geli_known(kdev->gdev));
 }
 
 /*
