@@ -1154,7 +1154,9 @@ hammer2_write_file(hammer2_inode_t *ip, struct uio *uio, int ioflag,
 		    resid > uio->uio_resid && cred)
 			if (priv_check_cred(cred, PRIV_VFS_RETAINSUGID))
 				ip->meta.mode &= ~(S_ISUID | S_ISGID);
+		/* write(2) marks both st_mtime and st_ctime for update. */
 		ip->meta.mtime = mtime;
+		ip->meta.ctime = mtime;
 		hammer2_mtx_unlock(&ip->lock);
 	}
 	hammer2_trans_assert_strategy(ip->pmp);
