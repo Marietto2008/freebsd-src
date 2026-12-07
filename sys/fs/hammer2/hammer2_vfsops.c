@@ -362,6 +362,27 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 	 * Ultimately we want to re-fill these spots but doing so might
 	 * confused running code. XXX
 	 */
+	/*
+	 * This port supports one chain per cluster (hammer2_assert_cluster()).
+	 * A second chain with the same cluster id comes from another device
+	 * that holds a copy of the same PFS, typically a volume copied with
+	 * dd(1) while the original is mounted: adding it made a two-chain
+	 * cluster and the assertion panicked the kernel.  Leave it out; the
+	 * mount of the copy fails with EEXIST (hammer2_mount()).  Checked
+	 * before locking the existing iroot, which would take an inode lock
+	 * under the caller's chain lock (a reversal WITNESS reports).  The
+	 * mount path holds hammer2_mntlk, so nchains cannot change meanwhile;
+	 * the ioctls that create a PFS pass a new cluster id, which matches
+	 * no existing PFS.
+	 */
+	if (iroot->cluster.nchains >= 1) {
+		KASSERT(!iroot_locked, ("new iroot with chains"));
+		hprintf("PFS \"%s\": another device already has a PFS with the "
+		    "same cluster id (a copy of a mounted volume?); this one is "
+		    "ignored\n", (const char *)ripdata->filename);
+		goto done;
+	}
+
 	if (!iroot_locked) {
 		hammer2_inode_ref(iroot);
 		hammer2_mtx_ex(&iroot->lock);
@@ -1034,6 +1055,24 @@ next_hmp:
 		hammer2_lk_unlock(&hammer2_mntlk);
 		hammer2_unmount(mp, MNT_FORCE);
 		return (EINVAL);
+	}
+
+	/*
+	 * The PFS found by cluster id must be the one of this device: with a
+	 * copy of a mounted volume it is the original's (hammer2_pfsalloc()
+	 * left the copy out), and mounting it would mount the original.
+	 */
+	for (i = 0; i < pmp->iroot->cluster.nchains; ++i)
+		if (pmp->pfs_hmps[i] == hmp)
+			break;
+	if (i == pmp->iroot->cluster.nchains) {
+		hprintf("PFS label \"%s\": a PFS with the same cluster id is "
+		    "already present on another device (is this a copy of a "
+		    "mounted volume?)\n", label);
+		hammer2_unmount_helper(mp, NULL, hmp);
+		hammer2_lk_unlock(&hammer2_mntlk);
+		hammer2_unmount(mp, MNT_FORCE);
+		return (EEXIST);
 	}
 
 	if (pmp->mp) {
