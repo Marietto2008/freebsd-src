@@ -18,7 +18,10 @@ IMG=${IMG:-/mnt/linuxulator2/vm/hammer2/prove-makefs/prova-20261206-162820/ibrid
 DISCO=${DISCO:-/dev/ada2}
 MAC=58:9c:fc:00:26:01
 KH=${KH:-$B/known_hosts_appoggio}
-SSHO="-o UserKnownHostsFile=$KH -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5"
+# la VM accetta la chiave dell'utente marietto: la uso esplicitamente, anche quando lo script gira da root
+CHIAVE=${CHIAVE:-/home/marietto/.ssh/id_ed25519}
+[ -r "$CHIAVE" ] || { echo "non leggo la chiave ssh $CHIAVE (CHIAVE= per sceglierne un'altra)"; exit 1; }
+SSHO="-i $CHIAVE -o IdentitiesOnly=yes -o UserKnownHostsFile=$KH -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5"
 
 sh "$B/g4.sh" stato | grep -q spenta || { echo "la VM h2uefi e' gia' accesa: spegnila prima (sh $B/g4.sh spegni)"; exit 1; }
 echo "Accendo la VM di appoggio con $DISCO..."
@@ -45,7 +48,7 @@ while [ -z "$IP" ] && [ $i -lt 40 ]; do
 		n=1; while [ $n -lt 255 ]; do ping -c 1 -t 1 "$rete.$n" >/dev/null 2>&1 & n=$((n + 1)); done; wait
 	fi
 done
-[ -n "$IP" ] || { echo "la VM non risponde su ssh"; exit 1; }
+[ -n "$IP" ] || { echo "la VM non risponde su ssh${c:+ ($c)}: ultimo errore:"; [ -n "${c:-}" ] && ssh -n $SSHO -o BatchMode=yes "root@$c" true 2>&1 | tail -2; exit 1; }
 echo "$IP" >| "$ULTIMO"
 
 ssh $SSHO -o BatchMode=yes "root@$IP" 'cat > /root/cifra_installazione.sh' < "$B/cifra_installazione.sh"

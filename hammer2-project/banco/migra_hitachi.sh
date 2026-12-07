@@ -18,7 +18,10 @@ IMG=${IMG:-/mnt/linuxulator2/vm/hammer2/prove-makefs/prova-20261206-162820/ibrid
 DISCO=${DISCO:-/dev/ada2}
 KH=${KH:-$B/known_hosts_appoggio}
 MAC=58:9c:fc:00:26:01
-SSHO="-o UserKnownHostsFile=$KH -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5"
+# la VM accetta la chiave dell'utente marietto: la uso esplicitamente, anche quando lo script gira da root
+CHIAVE=${CHIAVE:-/home/marietto/.ssh/id_ed25519}
+[ -r "$CHIAVE" ] || { echo "non leggo la chiave ssh $CHIAVE (CHIAVE= per sceglierne un'altra)"; exit 1; }
+SSHO="-i $CHIAVE -o IdentitiesOnly=yes -o UserKnownHostsFile=$KH -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5"
 for f in stand/i386/loader_lua/loader_lua stand/efi/loader_lua/loader_lua.efi stand/i386/gpthammer2boot/gpthammer2boot \
     sys/modules/geom/geom_eli/geom_eli.ko sbin/hammer2be/hammer2be; do
 	[ -f "$O/$f" ] || { echo "manca $O/$f"; exit 1; }
@@ -48,7 +51,7 @@ while [ -z "$IP" ] && [ $i -lt 40 ]; do
 		n=1; while [ $n -lt 255 ]; do ping -c 1 -t 1 "$rete.$n" >/dev/null 2>&1 & n=$((n + 1)); done; wait
 	fi
 done
-[ -n "$IP" ] || { echo "la VM non risponde su ssh"; exit 1; }
+[ -n "$IP" ] || { echo "la VM non risponde su ssh${c:+ ($c)}: ultimo errore:"; [ -n "${c:-}" ] && ssh -n $SSHO -o BatchMode=yes "root@$c" true 2>&1 | tail -2; exit 1; }
 echo "$IP" >| "$ULTIMO"
 
 # i binari del ramo, in una cartella della VM
