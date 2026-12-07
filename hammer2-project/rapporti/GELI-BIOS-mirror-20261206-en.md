@@ -69,6 +69,13 @@ QEMU so far, not yet on the PC:
   boots. On a hybrid disk both the ESP and that sector are written. Tested on a BIOS-only disk: activate,
   reboot into the new boot environment, one-shot boot into another, back to the first. The partition must be
   larger than the boot code (512K as bsdinstall makes it; mkimg sizes it to the boot code exactly).
+- **A HAMMER2 root is encrypted without `-g`** (commits `ebfa6f7d7`, `deb050b86`). Every loader, the stock one
+  included, asks for the passphrase of every GELI partition with the boot flag on every attached disk. People
+  trying this will keep their own loader, so a test disk encrypted with `-g` would make their normal system ask for
+  its passphrase at boot. Without the flag, stock loaders and kernels ignore it; the loaders of this branch on the
+  test disk itself open it as the HAMMER2 root of the boot disk and ask for the passphrase, and the kernel attaches
+  it with the key the loader passes. Tested: UEFI and BIOS boots of such a root, and a system with the old loader
+  with it attached as a second disk, which asked for nothing.
 - **No more passphrase prompts for other disks.** The stock loader asks for the passphrase of every GELI
   partition with the boot flag on every attached disk, even when it boots from another one: with the test
   disk still connected, the normal system of the same PC asked for it at boot. Now the loader asks only for
