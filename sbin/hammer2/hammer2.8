@@ -560,7 +560,15 @@ space below the threshold, and when the free space is below half the
 threshold, or an allocation failed for lack of space, the thread runs again
 without waiting for
 .Va vfs.hammer2.autobulkfree_interval .
-0 turns the automatic bulkfree off; the daily
+A
+.Xr write 2
+that finds the free space below the reserve (5% of the volume, 2.5% for
+root) waits for the thread to finish a run, and fails with
+.Er ENOSPC
+only if the space is still not there; the wait can be interrupted by a
+signal.
+0 turns the automatic bulkfree off, and the write then fails at once; the
+daily
 .Cm cleanup
 of
 .Xr periodic 8
@@ -570,6 +578,12 @@ It is also a loader tunable.
 Minimum number of seconds between two automatic bulkfree runs, while the
 free space is not critical.
 It is also a loader tunable.
+.It Va vfs.hammer2.bulkfree_waits
+Number of writes that waited for the automatic bulkfree (read-only).
+.It Va vfs.hammer2.bulkfree_wait_enospc
+Number of those writes that still failed with
+.Er ENOSPC
+(read-only).
 .El
 .Sh EXIT STATUS
 .Ex -std

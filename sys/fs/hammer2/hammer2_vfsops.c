@@ -2287,8 +2287,14 @@ hammer2_voldata_modify(hammer2_dev_t *hmp)
 int
 hammer2_vfs_enospace(hammer2_inode_t *ip, off_t bytes, struct ucred *cred)
 {
+
+	return (hammer2_pfs_enospace(ip->pmp, bytes, cred));
+}
+
+int
+hammer2_pfs_enospace(hammer2_pfs_t *pmp, off_t bytes, struct ucred *cred)
+{
 	hammer2_dev_t *hmp;
-	hammer2_pfs_t *pmp = ip->pmp;
 	hammer2_off_t free_reserved, free_nominal;
 	int i;
 

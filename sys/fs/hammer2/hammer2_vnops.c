@@ -1189,7 +1189,21 @@ hammer2_write(struct vop_write_args *ap)
 	if (ip->pmp->rdonly || (ip->pmp->flags & HAMMER2_PMPF_EMERG))
 		return (EROFS);
 
-	switch (hammer2_vfs_enospace(ip, uio->uio_resid, ap->a_cred)) {
+	error = hammer2_vfs_enospace(ip, uio->uio_resid, ap->a_cred);
+	if (error == 2 && uio->uio_segflg != UIO_NOCOPY) {
+		/*
+		 * Out of space: wait for the automatic bulkfree (the vnode
+		 * is unlocked meanwhile), then check everything again.
+		 * Pageout writes (UIO_NOCOPY) do not wait.
+		 */
+		error = hammer2_bulkfree_wait(vp, uio->uio_resid, ap->a_cred);
+		if (error)
+			return (error);
+		if (ip->pmp->rdonly || (ip->pmp->flags & HAMMER2_PMPF_EMERG))
+			return (EROFS);
+		error = hammer2_vfs_enospace(ip, uio->uio_resid, ap->a_cred);
+	}
+	switch (error) {
 	case 2:
 		return (ENOSPC);
 	case 1:

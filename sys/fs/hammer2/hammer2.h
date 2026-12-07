@@ -862,6 +862,7 @@ struct hammer2_dev {
 	struct thread		*bf_td;		/* automatic bulkfree thread */
 	int			bf_stop;	/* ask bf_td to exit */
 	int			bf_kick;	/* low space seen by the allocator */
+	u_int			bf_runs;	/* runs (two passes) done by bf_td */
 	int			freemap_relaxed;
 	hammer2_off_t		free_reserved;	/* nominal free reserved */
 	hammer2_off_t		heur_freemap[HAMMER2_FREEMAP_HEUR_SIZE];
@@ -989,6 +990,7 @@ int hammer2_xop_collect(hammer2_xop_head_t *, int);
 void hammer2_bulkfree_init(hammer2_dev_t *);
 int hammer2_bulkfree_run(hammer2_dev_t *, hammer2_ioc_bulkfree_t *);
 void hammer2_bulkfree_kick(hammer2_dev_t *, int);
+int hammer2_bulkfree_wait(struct vnode *, off_t, struct ucred *);
 void hammer2_bulkfree_uninit(hammer2_dev_t *);
 int hammer2_bulkfree_pass(hammer2_dev_t *, hammer2_chain_t *,
     struct hammer2_ioc_bulkfree *, int);
@@ -1187,6 +1189,7 @@ void hammer2_voldata_lock(hammer2_dev_t *);
 void hammer2_voldata_unlock(hammer2_dev_t *);
 void hammer2_voldata_modify(hammer2_dev_t *);
 int hammer2_vfs_enospace(hammer2_inode_t *, off_t, struct ucred *);
+int hammer2_pfs_enospace(hammer2_pfs_t *, off_t, struct ucred *);
 
 /* hammer2_vnops.c */
 int hammer2_vinit(struct mount *, struct vnode **);

@@ -36,6 +36,7 @@
  */
 
 #include <sys/kthread.h>
+#include <sys/sysctl.h>
 
 #include "hammer2.h"
 
@@ -421,9 +422,11 @@ done:
  * threshold (hammer2_bulkfree_kick()), and when the free space is critical
  * (below half the threshold) or an allocation failed with ENOSPC the thread
  * does not wait for the interval: a rewrite-heavy load can consume the
- * remaining space faster than one run every ten seconds frees it.  Writers
- * are only woken, never made to wait for a pass: they hold chain locks that
- * the pass may need.
+ * remaining space faster than one run every ten seconds frees it.  The
+ * allocator only wakes the thread, never waits for a pass: its callers hold
+ * chain locks that the pass may need.  write(2) waits instead, before it
+ * starts and without locks (hammer2_bulkfree_wait()), when the free space
+ * is below the reserve.
  *
  * A pass runs as the ioctl does, with one PFS mount of the media busy: the
  * last PFS cannot be unmounted under it, so hammer2_bulkfree_uninit(),
@@ -487,6 +490,90 @@ hammer2_bulkfree_kick(hammer2_dev_t *hmp, int enospc)
 		wakeup(&hmp->bf_stop);
 }
 
+/*
+ * write(2) found the free space below the reserve.  Most of it may be
+ * garbage that the next bulkfree run gives back (a rewrite-heavy load can
+ * get there between two runs), so wake the thread and wait, instead of
+ * failing at once, until the space is back or a whole run that started
+ * after the wakeup has ended (bf_runs advanced by two).  The vnode lock is
+ * dropped meanwhile: a run starts with a sync of the PFS, and the sync
+ * retries forever a dirty inode whose vnode it cannot lock.  The mount
+ * stays busy, so the PFS and its media stay.  The vnode is locked again on
+ * return: 0 if there is space, ENOSPC if not, EBADF if the vnode was
+ * reclaimed meanwhile, or the error of an interrupted sleep.
+ */
+#define	H2BF_WAIT_MAX	600		/* about that many seconds */
+
+SYSCTL_DECL(_vfs_hammer2);
+static long hammer2_bulkfree_waits;
+SYSCTL_LONG(_vfs_hammer2, OID_AUTO, bulkfree_waits, CTLFLAG_RD,
+    &hammer2_bulkfree_waits, 0, "Writes that waited for bulkfree");
+static long hammer2_bulkfree_wait_enospc;
+SYSCTL_LONG(_vfs_hammer2, OID_AUTO, bulkfree_wait_enospc, CTLFLAG_RD,
+    &hammer2_bulkfree_wait_enospc, 0,
+    "Writes still out of space after waiting for bulkfree");
+
+int
+hammer2_bulkfree_wait(struct vnode *vp, off_t bytes, struct ucred *cred)
+{
+	hammer2_pfs_t *pmp = VTOI(vp)->pmp;
+	struct mount *mp = vp->v_mount;
+	hammer2_dev_t *hmp, *hmp0 = NULL;
+	u_int gen[HAMMER2_MAXCLUSTER];
+	int i, done, error = 0, lkflags, waited;
+
+	if (hammer2_autobulkfree_pct <= 0 || vfs_busy(mp, MBF_NOWAIT) != 0)
+		return (ENOSPC);
+	for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
+		hmp = pmp->pfs_hmps[i];
+		if (hmp == NULL || hmp->bf_td == NULL || hmp->rdonly)
+			continue;
+		gen[i] = atomic_load_int(&hmp->bf_runs);
+		hammer2_bulkfree_kick(hmp, 1);
+		if (hmp0 == NULL)
+			hmp0 = hmp;
+	}
+	if (hmp0 == NULL) {
+		vfs_unbusy(mp);
+		return (ENOSPC);
+	}
+	atomic_add_long(&hammer2_bulkfree_waits, 1);
+	lkflags = VOP_ISLOCKED(vp) == LK_SHARED ? LK_SHARED : LK_EXCLUSIVE;
+	VOP_UNLOCK(vp);
+	for (waited = 0; waited < H2BF_WAIT_MAX; ++waited) {
+		error = tsleep(&hmp0->bf_runs, PCATCH, "h2bfsp", hz);
+		if (error == EWOULDBLOCK)
+			error = 0;
+		if (error)
+			break;
+		pmp->free_ticks = 0;
+		if (hammer2_pfs_enospace(pmp, bytes, cred) < 2)
+			break;
+		done = 1;
+		for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
+			hmp = pmp->pfs_hmps[i];
+			if (hmp == NULL || hmp->bf_td == NULL || hmp->rdonly)
+				continue;
+			if (atomic_load_int(&hmp->bf_runs) - gen[i] < 2)
+				done = 0;
+		}
+		if (done)
+			break;
+	}
+	vn_lock(vp, lkflags | LK_RETRY);
+	vfs_unbusy(mp);
+	if (VN_IS_DOOMED(vp))
+		return (EBADF);
+	if (error)
+		return (error);
+	pmp->free_ticks = 0;
+	if (hammer2_pfs_enospace(pmp, bytes, cred) > 1) {
+		atomic_add_long(&hammer2_bulkfree_wait_enospc, 1);
+		return (ENOSPC);
+	}
+	return (0);
+}
+
 static void
 hammer2_autobulkfree_thread(void *arg)
 {
@@ -531,6 +618,8 @@ hammer2_autobulkfree_thread(void *arg)
 		}
 		vfs_unbusy(mp);
 		last = ticks;
+		atomic_add_int(&hmp->bf_runs, 1);
+		wakeup(&hmp->bf_runs);
 		if (error) {
 			hprintf("automatic bulkfree: error %d (free %ju -> "
 			    "%ju MB)\n", error, (uintmax_t)(free0 >> 20),
