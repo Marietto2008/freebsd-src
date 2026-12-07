@@ -8,7 +8,9 @@
 #  1. menu dei dischi (quelli in uso non compaiono), poi la partizione radice (UFS o HAMMER2) se ce n'e' piu' d'una;
 #  2. trova un settore libero in fondo alla partizione per i metadati di GELI: o il filesystem non lo usa, o la
 #     partizione viene allungata di 4 KB nello spazio libero che la segue, o la swap che la segue parte 4 KB dopo;
-#  3. chiede la passphrase (due volte), geli init -g (la chiedera' il loader all'avvio) e attach;
+#  3. chiede la passphrase (due volte), geli init e attach: per UFS con -g (la chiede il loader all'avvio); per HAMMER2
+#     SENZA -g, cosi' i loader di serie di altri sistemi non chiedono la sua passphrase quando avviano un altro disco,
+#     e la chiedono i loader del ramo che stanno su questo disco (lo script controlla che ci siano);
 #  4. riscrive la partizione cifrata sul posto, un blocco dopo l'altro, a pezzi da 256 MB: se si interrompe, rilanciato
 #     sullo stesso disco riprende dal pezzo dove si era fermato (stato in /var/db/cifra_installazione.<partizione>);
 #  5. nel sistema cifrato aggiunge geom_eli_load="YES" a /boot/loader.conf (in ogni boot environment, per HAMMER2) e,
@@ -121,8 +123,27 @@ if [ $RIPRESA = 0 ]; then
 	dragonfly-hammer2)
 		magic=$(dd if="/dev/$P" bs=512 count=1 2>/dev/null | od -An -t x8 -N 8 | tr -d ' ')
 		[ "$magic" = 48414d3205172011 ] || fine "$P non sembra un volume HAMMER2."
-		FSBYTES=$(dd if="/dev/$P" bs=512 count=1 2>/dev/null | od -An -t u8 -j 40 -N 8 | tr -d ' ') ;;
+		FSBYTES=$(dd if="/dev/$P" bs=512 count=1 2>/dev/null | od -An -t u8 -j 40 -N 8 | tr -d ' ')
+		# La radice HAMMER2 si cifra SENZA -g: i loader di serie degli altri sistemi guardano solo le partizioni
+		# GELI con quel flag, e cosi' non chiedono la sua passphrase quando avviano un altro disco. La aprono i
+		# loader del ramo che stanno su questo disco (dal 07/12/2026): controllo che ci siano.
+		AVVIO=""
+		esp=$(gpart show -p "$DISCO" | awk '$4 == "efi" {print $3; exit}')
+		if [ -n "$esp" ]; then
+			E=$(mktemp -d /tmp/cifra_esp.XXXXXX)
+			if mount -t msdosfs -o ro "/dev/$esp" "$E" 2>/dev/null; then
+				strings "$E/EFI/BOOT/BOOTX64.EFI" 2>/dev/null | grep -q 'has no boot flag' && AVVIO="UEFI"
+				umount "$E"
+			fi
+		fi
+		fbb=$(gpart show -p "$DISCO" | awk '$4 == "freebsd-boot" {print $3; exit}')
+		if [ -n "$fbb" ] && strings "/dev/$fbb" 2>/dev/null | grep -q 'has no boot flag'; then
+			AVVIO="${AVVIO:+$AVVIO e }BIOS"
+		fi
+		[ -n "$AVVIO" ] || fine "I loader di /dev/$DISCO (ESP e freebsd-boot) sono di una versione che non apre una radice HAMMER2 cifrata senza il flag -g: prima vanno aggiornati con quelli del ramo hammer2-root del 07/12/2026 o piu' recenti."
+		GFLAG="" ;;
 	esac
+	[ "$TIPO" = freebsd-ufs ] && GFLAG="-g" && AVVIO="loader del disco (geli -g)"
 	[ $((PSIZE % GSEC)) = 0 ] || fine "La dimensione di $P non e' multipla di 4 KB: non la so cifrare."
 	COME=""
 	if [ "$FSBYTES" -le $((PSIZE - GSEC)) ]; then
@@ -143,6 +164,7 @@ if [ $RIPRESA = 0 ]; then
 	chiedi_si "Disco: /dev/$DISCO ($DESCR, seriale $SERIALE)
 Radice: $P ($TIPO, $FS_GB GB da riscrivere)
 Metadati GELI: $COME.
+Chi chiedera' la passphrase: $AVVIO.
 
 La partizione viene cifrata SUL POSTO: i file restano, ma se il PC si spegne a meta' bisogna rilanciare questo script sullo stesso disco, che riprende da dove era arrivato. Conviene avere una copia.
 
@@ -163,7 +185,7 @@ Continuare?" || exit 1
 
 	# --- 3. GELI ---
 	PW=$(passphrase)
-	printf '%s\n' "$PW" | geli init -g -s "$GSEC" -J - "$P" >/dev/null
+	printf '%s\n' "$PW" | geli init $GFLAG -s "$GSEC" -J - "$P" >/dev/null
 	FATTI=0
 	printf 'FSBYTES=%s\nFATTI=0\n' "$FSBYTES" > "$STATO"
 else

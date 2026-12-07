@@ -16,7 +16,8 @@ BOOT=$O/stand/i386/gpthammer2boot/gpthammer2boot
 PMBR=$O/stand/i386/pmbr/pmbr
 EFI=$O/stand/efi/loader_lua/loader_lua.efi
 BE=$O/sbin/hammer2be/hammer2be
-for f in "$MAKEFS" "$MKIMG" "$LOADER" "$BOOT" "$PMBR" "$EFI" "$BE" "$DA/radice/METALOG"; do
+ELI=$O/sys/modules/geom/geom_eli/geom_eli.ko
+for f in "$MAKEFS" "$MKIMG" "$LOADER" "$BOOT" "$PMBR" "$EFI" "$BE" "$ELI" "$DA/radice/METALOG"; do
 	[ -f "$f" ] || { echo "manca $f"; exit 1; }
 done
 W=$H/prove-makefs/prova-$(date +%Y%m%d-%H%M%S)
@@ -31,10 +32,11 @@ printf 'console="comconsole,vidconsole,efi"\nboot_multicons="YES"\ncomconsole_sp
 printf '# HAMMER2 root: no "/" line, the loader passes vfs.root.mountfrom (hammer2(4)).\n' > "$W/fstab"
 python3 "$H/banco/e3/sostituisci.py" "$W/radice" "$LOADER" "$BOOT" "$W/loader.conf" "$W/fstab" | tee -a "$R"
 # loader.efi e hammer2be: scritti accanto e rinominati sopra il collegamento, size= aggiornato nel METALOG
-python3 - "$W/radice" "$EFI" "$BE" <<'FINE_EXTRA' | tee -a "$R"
+python3 - "$W/radice" "$EFI" "$BE" "$ELI" <<'FINE_EXTRA' | tee -a "$R"
 import os, re, shutil, sys
-radice, efi, be = sys.argv[1:4]
-nuovi = {"boot/loader.efi": (efi, 0o555), "boot/loader_lua.efi": (efi, 0o555), "sbin/hammer2be": (be, 0o555)}
+radice, efi, be, eli = sys.argv[1:5]
+nuovi = {"boot/loader.efi": (efi, 0o555), "boot/loader_lua.efi": (efi, 0o555), "sbin/hammer2be": (be, 0o555),
+    "boot/kernel/geom_eli.ko": (eli, 0o555)}
 for rel, (src, modo) in nuovi.items():
     dest = os.path.join(radice, rel)
     shutil.copyfile(src, dest + ".nuovo"); os.chmod(dest + ".nuovo", modo); os.replace(dest + ".nuovo", dest)

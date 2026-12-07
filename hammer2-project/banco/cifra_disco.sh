@@ -1,7 +1,8 @@
 #!/bin/sh
 # cifra_disco.sh -- rende UN disco, scelto per nome E per seriale, un disco avviabile con la radice HAMMER2 dentro
 # GELI, come l'Hitachi delle prove del 06/12: p1 ESP (loader.efi), p2 freebsd-boot da 512K (pmbr + gpthammer2boot),
-# p3 GELI con il flag -g (il loader chiede la passphrase) e dentro HAMMER2 con il PFS ROOT; avvio UEFI e BIOS.
+# p3 GELI senza il flag -g (la passphrase la chiedono i loader del ramo su questo disco, i loader di serie degli
+# altri sistemi non la vedono) e dentro HAMMER2 con il PFS ROOT; avvio UEFI e BIOS.
 # Nessun altro disco viene toccato. Va eseguito da root in un sistema con HAMMER2 (il ramo hammer2-root: per
 # esempio la VM di appoggio con il disco passato come secondo disco).
 #
@@ -67,12 +68,12 @@ mkdir -p "$T/EFI/BOOT"
 cp "$ORIGINE/boot/loader.efi" "$T/EFI/BOOT/BOOTX64.EFI"
 umount "$T"
 
-echo "== GELI (flag -g: la passphrase la chiede il loader)"
+echo "== GELI (senza -g: la passphrase la chiede il loader di questo disco, gli altri sistemi la ignorano)"
 if [ -n "${PASSFILE:-}" ]; then
-	geli init -g -s 4096 -J "$PASSFILE" "$P3"
+	geli init -s 4096 -J "$PASSFILE" "$P3"
 	geli attach -j "$PASSFILE" "$P3"
 else
-	geli init -g -s 4096 "$P3"
+	geli init -s 4096 "$P3"
 	geli attach "$P3"
 fi
 
