@@ -66,7 +66,7 @@ Le previsioni di ogni prova sono state scritte prima di lanciarla, così un esit
 
 ## Difetti trovati e corretti
 
-Le prove hanno trovato più di venti difetti nel codice di partenza; sette potevano perdere o corrompere dati senza alcun messaggio. Tutti sono corretti in commit separati e coperti dalla prova che li ha scoperti. Almeno cinque valgono anche per DragonFly master (verificato leggendo il codice); il rapporto per i suoi sviluppatori è pronto ma non ancora inviato.
+Le prove hanno trovato una trentina di difetti nel codice di partenza; sette potevano perdere o corrompere dati senza alcun messaggio. Tutti sono corretti in commit separati e coperti dalla prova che li ha scoperti. Almeno cinque valgono anche per DragonFly master (verificato leggendo il codice); il rapporto per i suoi sviluppatori è pronto ma non ancora inviato.
 
 | Difetto | Effetto per chi lo usa | Trovato da |
 | --- | --- | --- |
@@ -83,6 +83,9 @@ Le prove hanno trovato più di venti difetti nel codice di partenza; sette potev
 | bulkfree su un volume fermo | Lo spazio non veniva mai liberato | Prove di userland (P3) |
 | Lettura oltre la stringa a ogni mount | Accesso fuori limite nel kernel | KASAN |
 | Decoder LZ4 e due altri comportamenti indefiniti | Accessi non validi su dati particolari | Fuzzing, UBSan |
+| renameat2 con AT_RENAME_EXCHANGE trattato come un rename normale | Il file di destinazione andava perso | Revisione dell'interfaccia del kernel (V1) |
+| readdir con un buffer troppo piccolo per una voce | Panic, provocabile da qualunque utente, sui kernel con INVARIANTS | Revisione dell'interfaccia del kernel (V1) |
+| vget su un vnode che nessuno teneva in vita | Panic sotto carico (uso dopo free senza INVARIANTS) | Snapshot sotto carico (V4) |
 | Blocchi parziali scritti a ogni scrittura piccola (aggiunto il 7 dicembre) | Spazio prima di bulkfree fino a 11 volte la dimensione del file, ENOSPC sui volumi piccoli | Misura dello spazio con dd e tar |
 | S_ISGID lasciato a chi non è nel gruppo (aggiunto il 7 dicembre) | Un utente poteva creare un file set-group-ID per un gruppo di cui non fa parte | DragonFly cb7c9133 |
 | Montaggio della copia di un volume montato (aggiunto il 7 dicembre) | Panic | Immagini di disco clonate |
@@ -107,14 +110,14 @@ Il risultato è una radice completa, tutta a licenza BSD, con una robustezza mis
 
 Il limite più grande è l'età: è codice di tredici giorni, provato quasi solo in macchine virtuali (su hardware vero dal 6 dicembre, solo l'avvio) e mai usato in produzione.
 
-- **Poco hardware vero** (aggiornato il 6 dicembre). Quasi tutto è girato in bhyve. Su hardware vero è provato solo l'avvio: un PC, un disco, UEFI e BIOS.
+- **Poco hardware vero** (aggiornato il 7 dicembre). Quasi tutto è girato in bhyve. Su hardware vero: l'avvio (un PC, un disco, UEFI e BIOS) e, su quel disco, la cifratura sul posto di una radice HAMMER2 già installata.
 - **Solo amd64** (aggiornato il 7 dicembre). arm64 è stato escluso per scelta. L'avvio UEFI e quello BIOS funzionano, anche con la radice dentro GELI, e hammer2be activate funziona anche su un disco solo BIOS (la scelta sta nell'ultimo settore della partizione freebsd-boot).
 - **Un solo disco, nessuna autoriparazione.** I checksum scoprono un blocco corrotto ma non possono ripararlo da una copia; mirror e RAID sono possibili solo con GEOM sotto il filesystem (aggiornato il 6 dicembre: radice su gmirror provata, compresi l'avvio degradato e la risincronizzazione).
 - **Lo spazio si libera in differita** (aggiornato il 7 dicembre). Cancellare o riscrivere un file non restituisce subito lo spazio: serve bulkfree, due passate. Ora parte da solo sotto il 20% di spazio libero, e una scrittura sotto la riserva lo aspetta; fino ad allora df conta anche i blocchi vecchi.
-- **Nessuna misura di prestazioni.** Non c'è ancora un confronto di velocità e di memoria con UFS e ZFS.
+- **Prestazioni deboli in due casi** (aggiornato il 7 dicembre). I programmi che fanno fsync dopo ogni scrittura vanno 14 volte più piano che su UFS, e le letture casuali piccole leggono un blocco da 64 KB per 4 KB (vedi «Prestazioni rispetto a UFS e ZFS» qui sotto).
 - **Un fork da mantenere.** Le correzioni non sono ancora state proposte a monte (FreeBSD, kusumi, DragonFly). Finché restano qui, ogni aggiornamento del port o di FreeBSD main va riportato a mano.
 - **Pochi occhi.** HAMMER2 ha una comunità piccola: pochi utenti, pochi revisori, poca esperienza raccolta su FreeBSD.
-- **Verifiche aperte.** Alcune voci minori della brief (V1, V3, V4, V8) e la build di pacchetti sulla radice non sono ancora chiuse.
+- **Verifiche aperte** (aggiornato il 7 dicembre). V1, V4 e V8 della brief e la build di pacchetti sulla radice sono state chiuse il 3 dicembre e hanno trovato altri tre difetti, ora corretti. V3 richiede un firmware vero: ora c'è un disco di prova, ma V3 resta da fare.
 
 ## Vantaggi e svantaggi rispetto a UFS e ZFS
 
@@ -136,14 +139,43 @@ HAMMER2 offre quasi tutto ciò che serve dei boot environment di ZFS con una lic
 
 In sintesi: rispetto a UFS si guadagnano snapshot, boot environment, checksum e compressione; rispetto a ZFS si guadagna la licenza e si perdono autoriparazione, replica e maturità.
 
+## Prestazioni rispetto a UFS e ZFS
+
+Misurate il 3 dicembre in una VM (4 CPU, 4 GB di RAM) su un SSD SATA (Crucial BX500), con un kernel senza debug, tre dischi virtuali identici da 40 GB aperti senza la cache dell'host, impostazioni predefinite per ogni filesystem e tre giri con l'ordine ruotato. I valori sono mediane.
+
+| Prova | HAMMER2 | UFS | ZFS |
+| --- | --- | --- | --- |
+| Scrittura sequenziale, 6 GB (MiB/s) | 148 | 77 | 89 |
+| Lettura sequenziale, cache fredda (MiB/s) | 439 | 284 | 253 |
+| Letture casuali da 4 KB, 4 processi (IOPS) | 2.586 | 15.647 | 2.357 |
+| Scritture da 4 KB con fsync dopo ognuna (IOPS) | 222 | 3.130 | 545 |
+| Riscritture casuali da 64 KB (MiB/s) | 105 | 93 | 34 |
+| Creazione di 100.000 file piccoli (file/s) | 10.353 | 1.317 | 41.983 |
+| Lettura di 100.000 file piccoli, cache fredda (file/s) | 32.739 | 3.258 | 2.877 |
+| Cancellazione di 100.000 file piccoli (file/s) | 20.353 | 177.840 | 72.959 |
+| Estrazione dell'albero dei ports, 248.599 voci (s) | 36,7 | 187,6 | 28,1 |
+| Rilettura di tutto l'albero dei ports, cache fredda (s) | 22,1 | 94,7 | 85,0 |
+| Spazio occupato dall'albero dei ports (MiB) | 708 | 1.986 | 340 |
+| Creazione di uno snapshot (s) | 0,01 | 0,1 | 0,01 |
+
+**Dove vince HAMMER2.** I/O sequenziale, da 1,6 a 1,9 volte gli altri due, e alberi di file piccoli: mette i blocchi dei file piccoli uno accanto all'altro, così una lettura da 64 KB porta dentro molti file. Leggere, cercare e rileggere un albero di sorgenti è da 4 a 10 volte più veloce che su UFS e ZFS.
+
+**Dove perde.** I programmi che fanno fsync dopo ogni scrittura: ogni fsync riscrive la catena di blocchi fino all'intestazione del volume, quindi è 14 volte più lento di UFS e 2,5 volte più lento di ZFS. Oggi è il peggiore dei tre per i database. Perde anche sulle letture casuali piccole, dove legge un blocco da 64 KB per 4 KB, e sulle cancellazioni.
+
+**Spazio** (aggiornato il 7 dicembre). Su HAMMER2 df conta anche i blocchi morti lasciati dal copy-on-write finché bulkfree non è passato due volte: l'albero dei ports mostrava 1.489 MiB in df e 708 MiB dopo averli liberati. Una parte di quella differenza veniva probabilmente dal difetto dei blocchi parziali corretto il 7 dicembre (con tar -x di /usr/lib lo spazio prima di bulkfree è sceso da 4,9 a 1,15 volte i dati); l'albero dei ports non è stato rimisurato. vfs.hammer2.bulkfree_tps ora vale 100000 per default, così una passata di bulkfree su un milione di file dura circa 10 secondi invece di 215.
+
+**Limiti.** Una sola macchina, un SSD SATA senza DRAM raggiunto attraverso file immagine in una VM, solo impostazioni predefinite: su NVMe o su dischi rotanti i rapporti possono cambiare. Rapporto completo: hammer2-project/rapporti/PRESTAZIONI-rapporto-20261203.md (traduzione inglese: PERFORMANCE-report-20261203-en.md).
+
 ## Cosa resta da fare
 
-Prima di proporre HAMMER2 come radice di HyperBSD servono soprattutto la prova su hardware vero e l'invio delle correzioni a monte.
+Prima di proporre HAMMER2 come radice di HyperBSD manca soprattutto l'invio delle correzioni a monte (aggiornato il 7 dicembre).
 
-- [ ] Finire la build di pacchetti sulla radice HAMMER2 (in corso: pkg e bash compilati, bulkfree pulito), poi fsck a volume fermo.
-- [ ] Corsa sul metallo nudo, sul disco dedicato (distruttiva: serve il consenso).
-- [ ] Chiudere le verifiche V1, V3, V4 e V8 della brief.
 - [ ] Proporre le correzioni a monte: kusumi/freebsd_hammer2, DragonFly, FreeBSD (serve l'approvazione).
-- [ ] Misurare velocità e memoria contro UFS e ZFS sullo stesso disco.
+- [ ] Rendere fsync meno costoso: oggi riscrive ogni volta la catena fino all'intestazione del volume.
+- [ ] Verifica V3 della brief sul firmware vero.
+- [ ] Capire un ENOSPC visto in una cartella dopo una pulizia in modalità di emergenza (sparito dopo un riavvio).
 - [ ] Per HyperBSD: un PFS per jail, con snapshot e ritorno indietro per jail.
+- [x] Build di pacchetti sulla radice HAMMER2 e verifiche V1, V4 e V8 (3 dicembre).
+- [x] Misure di velocità contro UFS e ZFS sullo stesso disco (3 dicembre).
+- [x] Avvio da hardware vero, UEFI e BIOS, anche con la radice cifrata (6 dicembre).
 - [x] Bulkfree automatico sotto una soglia di spazio libero, con le scritture che lo aspettano vicino alla riserva (7 dicembre). Resta aperto: create e mkdir sotto la riserva falliscono subito.

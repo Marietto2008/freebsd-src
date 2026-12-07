@@ -260,7 +260,7 @@ Weaknesses and limits
     The biggest limit is age: this is thirteen-day-old code, tested almost only in virtual machines (real hardware since 6 December, for booting only) and never used in production.
 
 
-    Little real hardware (updated 6 December). Almost everything ran in bhyve. Only boot has been tested on real hardware: one PC, one disk, UEFI and BIOS. 
+    Little real hardware (updated 7 December). Almost everything ran in bhyve. On real hardware: boot (one PC, one disk, UEFI and BIOS) and, on that disk, the in-place encryption of an installed HAMMER2 root.
 
 
     amd64 only (updated 7 December). arm64 was excluded by choice. UEFI and BIOS boot both work, also with root inside GELI, and hammer2be activate works on a BIOS-only disk too (the choice is kept in the last sector of the freebsd-boot partition).
@@ -357,7 +357,7 @@ Where HAMMER2 wins. Sequential I/O, 1.6 to 1.9 times the other two, and trees of
 Where it loses. Programs that fsync after every write: each fsync rewrites the chain of blocks up to the volume header, so it is 14 times slower than UFS and 2.5 times slower than ZFS. Today it is the worst of the three for databases. It also loses on small random reads, where it reads a 64 KB block for 4 KB, and on deletions.
 
 
-Space. On HAMMER2, df also counts the dead blocks left by copy-on-write until bulkfree has run twice: the ports tree showed 1,489 MiB in df and 708 MiB once they were freed. vfs.hammer2.bulkfree_tps is now 100000 by default, so a bulkfree pass over a million files takes about 10 seconds instead of 215.
+Space (updated 7 December). On HAMMER2, df also counts the dead blocks left by copy-on-write until bulkfree has run twice: the ports tree showed 1,489 MiB in df and 708 MiB once they were freed. Part of that difference probably came from the partial-block bug fixed on 7 December (with tar -x of /usr/lib the space used before bulkfree went from 4.9 to 1.15 times the data); the ports tree was not measured again. vfs.hammer2.bulkfree_tps is now 100000 by default, so a bulkfree pass over a million files takes about 10 seconds instead of 215.
 
 
 Limits. One machine, a SATA SSD without DRAM, reached through image files in a VM, default settings only: on NVMe or on spinning disks the ratios can change. Full report: hammer2-project/rapporti/PERFORMANCE-report-20261203-en.md (Italian original: PRESTAZIONI-rapporto-20261203.md).
