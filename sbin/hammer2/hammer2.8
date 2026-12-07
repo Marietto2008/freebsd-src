@@ -555,6 +555,11 @@ while most of it was waiting to be freed.
 Each read-write volume therefore has a kernel thread that checks the free
 space every two seconds and, when it falls below this percentage, runs two
 bulkfree passes by itself.
+The allocator also wakes the thread as soon as an allocation leaves the free
+space below the threshold, and when the free space is below half the
+threshold, or an allocation failed for lack of space, the thread runs again
+without waiting for
+.Va vfs.hammer2.autobulkfree_interval .
 0 turns the automatic bulkfree off; the daily
 .Cm cleanup
 of
@@ -562,7 +567,8 @@ of
 still runs.
 It is also a loader tunable.
 .It Va vfs.hammer2.autobulkfree_interval "(default 10)"
-Minimum number of seconds between two automatic bulkfree runs.
+Minimum number of seconds between two automatic bulkfree runs, while the
+free space is not critical.
 It is also a loader tunable.
 .El
 .Sh EXIT STATUS

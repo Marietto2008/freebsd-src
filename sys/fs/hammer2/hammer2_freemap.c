@@ -242,6 +242,9 @@ hammer2_freemap_alloc(hammer2_chain_t *chain, size_t bytes)
 	hammer2_chain_unlock(parent);
 	hammer2_chain_drop(parent);
 
+	/* Low on space: wake the automatic bulkfree now, not at its next check. */
+	hammer2_bulkfree_kick(hmp, error == HAMMER2_ERROR_ENOSPC);
+
 	return (error);
 }
 

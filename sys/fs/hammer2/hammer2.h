@@ -861,6 +861,7 @@ struct hammer2_dev {
 	hammer2_lk_t		bflk;		/* bulk-free manual function lock */
 	struct thread		*bf_td;		/* automatic bulkfree thread */
 	int			bf_stop;	/* ask bf_td to exit */
+	int			bf_kick;	/* low space seen by the allocator */
 	int			freemap_relaxed;
 	hammer2_off_t		free_reserved;	/* nominal free reserved */
 	hammer2_off_t		heur_freemap[HAMMER2_FREEMAP_HEUR_SIZE];
@@ -987,6 +988,7 @@ int hammer2_xop_collect(hammer2_xop_head_t *, int);
 /* hammer2_bulkfree.c */
 void hammer2_bulkfree_init(hammer2_dev_t *);
 int hammer2_bulkfree_run(hammer2_dev_t *, hammer2_ioc_bulkfree_t *);
+void hammer2_bulkfree_kick(hammer2_dev_t *, int);
 void hammer2_bulkfree_uninit(hammer2_dev_t *);
 int hammer2_bulkfree_pass(hammer2_dev_t *, hammer2_chain_t *,
     struct hammer2_ioc_bulkfree *, int);

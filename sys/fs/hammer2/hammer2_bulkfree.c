@@ -416,7 +416,14 @@ done:
  * (fsx(1) on a 200 KB file filled 1.6 GB and failed with ENOSPC).  So each
  * read-write media has a thread that looks at the free space every few
  * seconds and, below vfs.hammer2.autobulkfree_pct, runs two passes, then
- * waits at least vfs.hammer2.autobulkfree_interval seconds.
+ * waits at least vfs.hammer2.autobulkfree_interval seconds.  The allocator
+ * also wakes it as soon as an allocation leaves the free space below the
+ * threshold (hammer2_bulkfree_kick()), and when the free space is critical
+ * (below half the threshold) or an allocation failed with ENOSPC the thread
+ * does not wait for the interval: a rewrite-heavy load can consume the
+ * remaining space faster than one run every ten seconds frees it.  Writers
+ * are only woken, never made to wait for a pass: they hold chain locks that
+ * the pass may need.
  *
  * A pass runs as the ioctl does, with one PFS mount of the media busy: the
  * last PFS cannot be unmounted under it, so hammer2_bulkfree_uninit(),
@@ -452,27 +459,61 @@ hammer2_autobulkfree_busy(hammer2_dev_t *hmp)
 	return (mp);
 }
 
+/* Free space below the automatic bulkfree threshold (pct of the media)? */
+static int
+hammer2_autobulkfree_low(hammer2_dev_t *hmp, int pct)
+{
+	hammer2_off_t size = hmp->voldata.allocator_size;
+
+	return (pct > 0 && size != 0 &&
+	    hmp->voldata.allocator_free / (size / 100 + 1) <
+	    (hammer2_off_t)pct);
+}
+
+/*
+ * Called by the allocator after each data allocation: cheap unless the free
+ * space is low, and then it wakes the thread once until the thread has seen
+ * it.  enospc: the allocation failed for lack of space.
+ */
+void
+hammer2_bulkfree_kick(hammer2_dev_t *hmp, int enospc)
+{
+	if (hmp->bf_td == NULL || hmp->rdonly)
+		return;
+	if (!enospc && !hammer2_autobulkfree_low(hmp, hammer2_autobulkfree_pct))
+		return;
+	if (atomic_cmpset_int(&hmp->bf_kick, 0, enospc ? 2 : 1) ||
+	    (enospc && atomic_cmpset_int(&hmp->bf_kick, 1, 2)))
+		wakeup(&hmp->bf_stop);
+}
+
 static void
 hammer2_autobulkfree_thread(void *arg)
 {
 	hammer2_dev_t *hmp = arg;
 	hammer2_ioc_bulkfree_t bfi;
-	hammer2_off_t size, free0;
+	hammer2_off_t free0;
 	struct mount *mp;
 	int last = ticks - hammer2_autobulkfree_interval * hz, pass, error;
+	int kick, urgent;
 
 	while (!hmp->bf_stop) {
-		tsleep(&hmp->bf_stop, 0, "h2bfwt", H2BF_CHECK * hz);
+		if (hmp->bf_kick == 0)
+			tsleep(&hmp->bf_stop, 0, "h2bfwt", H2BF_CHECK * hz);
 		if (hmp->bf_stop)
 			break;
+		kick = atomic_readandclear_int(&hmp->bf_kick);
 		if (hammer2_autobulkfree_pct <= 0 || hmp->rdonly)
 			continue;
-		size = hmp->voldata.allocator_size;
 		free0 = hmp->voldata.allocator_free;
-		if (size == 0 || free0 / (size / 100 + 1) >=
-		    (hammer2_off_t)hammer2_autobulkfree_pct)
+		if (kick != 2 &&
+		    !hammer2_autobulkfree_low(hmp, hammer2_autobulkfree_pct))
 			continue;
-		if (ticks - last < hammer2_autobulkfree_interval * hz)
+		/* critical or ENOSPC: no pause between runs */
+		urgent = kick == 2 ||
+		    hammer2_autobulkfree_low(hmp, hammer2_autobulkfree_pct / 2);
+		if (!urgent &&
+		    ticks - last < hammer2_autobulkfree_interval * hz)
 			continue;
 		if ((mp = hammer2_autobulkfree_busy(hmp)) == NULL)
 			continue;
