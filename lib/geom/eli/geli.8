@@ -318,6 +318,13 @@ The kernel does not ask for a provider that has only this flag and that the
 loader left locked: use
 .Fl b
 to be asked at boot.
+.Pp
+A HAMMER2 root is better encrypted without this flag: loaders of other
+systems look only at providers that have it, so they do not stop their boot
+to ask for its passphrase.
+The loaders on its own disk still open it, as the HAMMER2 root of the disk
+they were booted from, and the kernel attaches a provider without boot flags
+when a key passed by the loader opens it, without asking.
 .It Fl i Ar iterations
 Number of iterations to use with PKCS#5v2 when processing User Key
 passphrase component.

@@ -1355,6 +1355,7 @@ g_eli_taste(struct g_class *mp, struct g_provider *pp, int flags __unused)
 	u_int i, nkey, nkeyfiles, tries, showpass;
 	int error;
 	struct keybuf *keybuf;
+	bool noflag;
 
 	g_trace(G_T_TOPOLOGY, "%s(%s, %s)", __func__, mp->name, pp->name);
 	g_topology_assert();
@@ -1378,9 +1379,16 @@ g_eli_taste(struct g_class *mp, struct g_provider *pp, int flags __unused)
 	}
 	if (md.md_provsize != pp->mediasize)
 		return (NULL);
-	/* Should we attach it on boot? */
-	if (!(md.md_flags & G_ELI_FLAG_BOOT) &&
-	    !(md.md_flags & G_ELI_FLAG_GELIBOOT))
+	/*
+	 * Should we attach it on boot?  With BOOT or GELIBOOT, yes.  Without
+	 * either, only if a key passed by the loader opens it, and never by
+	 * asking: a HAMMER2 root is encrypted without -g, so that the loaders
+	 * of other systems ignore it, while its own loader unlocks it
+	 * (geli_accept_noflag() in stand/libsa/geli).
+	 */
+	noflag = !(md.md_flags & G_ELI_FLAG_BOOT) &&
+	    !(md.md_flags & G_ELI_FLAG_GELIBOOT);
+	if (noflag && get_keybuf() == NULL)
 		return (NULL);
 	if (md.md_keys == 0x00) {
 		G_ELI_DEBUG(0, "No valid keys on %s.", pp->name);
@@ -1414,6 +1422,8 @@ g_eli_taste(struct g_class *mp, struct g_provider *pp, int flags __unused)
 			}
 		}
 	}
+	if (noflag)
+		return (NULL);
 
 	for (i = 0; i <= tries; i++) {
 		g_eli_crypto_hmac_init(&ctx, NULL, 0);
