@@ -8,6 +8,9 @@ Start with the project summary: `rapporti/summary-HAMMER2-20261203-en.md` (Engli
 
 GELI, BIOS boot and gmirror under the root (6 December, short, English): `rapporti/GELI-BIOS-mirror-20261206-en.md`.
 
+Fixes of 7 December (automatic bulkfree, space used by small writes, S_ISGID, ctime, DragonFly fixes; short,
+English): `rapporti/fixes-20261207-en.md`.
+
 | Directory | Contents |
 | --- | --- |
 | `rapporti/` | Reports for gates G0-G5 and P6, the soak and DragonFly interop reports, the original brief, design reviews (`per-Opus/`, `da-Opus/`) and the durability report prepared for DragonFly (`per-DragonFly/`, not yet sent) |

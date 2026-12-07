@@ -13,6 +13,9 @@ HAMMER2 as the root filesystem of FreeBSD 16
 Update, 6 December 2026. Three limits listed below no longer hold. BIOS boot now works: a new first stage, gpthammer2boot (derived from gptzfsboot), and the HAMMER2 reader in libsa32 for the BIOS loader (commits 4c0c3d1dd, 6b017cb60, 0b1fc1e46). A HAMMER2 root inside GELI (geli init -g) boots with UEFI and with BIOS, with no code changes for GELI: the loader asks for the passphrase once and hands the key to the kernel. It ran on real hardware: one physical disk with an EFI partition, a freebsd-boot partition and the GELI partition booted a PC with its own firmware, once in UEFI mode and once in legacy (CSM) mode. Root on gmirror (two disks) was tested too: it boots, runs degraded with one disk missing and resynchronizes afterwards; it gives redundancy, not self-healing. The lines below that changed are marked "(updated 6 December)"; the rest is the text of 3 December.
 
 
+Update, 7 December 2026. Bulkfree now runs by itself: each read-write volume has a kernel thread that frees the space of old blocks when the free space falls below 20%, and a write that finds the volume below its reserve waits for it instead of failing with ENOSPC (an fsx run reported by a FreeBSD developer used to stop this way). A real bug made small sequential writes use many times the file size before bulkfree (11 times with 4 KB writes, 5 times with tar -x): fixed. Also fixed: S_ISGID kept on files created by users outside the group (the same issue as DragonFly cb7c9133 and FreeBSD-SA-26:94.tmpfs), ctime not updated by write, a panic when mounting a copy of a mounted volume, and two fixes taken from DragonFly. The BIOS limit on boot environments and the loader asking for the GELI passphrase of every disk were removed on 6 December. Details: hammer2-project/rapporti/fixes-20261207-en.md and GELI-BIOS-mirror-20261206-en.md. Lines changed are marked "(updated 7 December)".
+
+
 FreeBSD 16-CURRENT now boots from an EFI partition plus a single HAMMER2 volume, with snapshots and boot environments, without a single line of ZFS code. 
 
 
@@ -206,6 +209,18 @@ The tests found about thirty defects in the starting code; seven of them could l
     vget on a vnode nobody kept alive | Panic under load (use after free without INVARIANTS) | Snapshots under load (V4)
 
 
+    Partial blocks written on every small write (added 7 December) | Space before bulkfree up to 11 times the file size, ENOSPC on small volumes | Measuring space with dd and tar
+
+
+    S_ISGID kept for creators outside the group (added 7 December) | A user could create a set-group-ID file for a group they are not in | DragonFly cb7c9133
+
+
+    Mounting a copy of a mounted volume (added 7 December) | Panic | Cloned disk images
+
+
+    ctime not updated by write (added 7 December) | Stale change time in stat | Code reading
+
+
     BE choice saved with a rename on FAT | After a crash the choice vanished and the system booted single-user | Crash while switching BE
 
 
@@ -248,13 +263,13 @@ Weaknesses and limits
     Little real hardware (updated 6 December). Almost everything ran in bhyve. Only boot has been tested on real hardware: one PC, one disk, UEFI and BIOS. 
 
 
-    amd64 only (updated 6 December). arm64 was excluded by choice. UEFI and BIOS boot both work, also with root inside GELI. On a BIOS-only disk (no EFI partition) a boot environment can be chosen from the loader menu, but hammer2be activate cannot make the choice persistent yet.
+    amd64 only (updated 7 December). arm64 was excluded by choice. UEFI and BIOS boot both work, also with root inside GELI, and hammer2be activate works on a BIOS-only disk too (the choice is kept in the last sector of the freebsd-boot partition).
 
 
     One disk, no self-healing. Checksums detect a corrupted block but cannot repair it from a copy; mirroring and RAID are possible only with GEOM underneath the filesystem (updated 6 December: root on gmirror tested, including degraded boot and resynchronization).
 
 
-    Space is freed later. Deleting a file does not return the space at once: it needs bulkfree, which periodic runs daily and which may need two passes.
+    Space is freed later (updated 7 December). Deleting or rewriting a file does not return the space at once: it needs bulkfree, two passes. It now runs by itself below 20% free space, and a write below the reserve waits for it; df still counts the old blocks until then.
 
 
     Weak spots in performance. Programs that fsync after every write run 14 times slower than on UFS, and small random reads read a 64 KB block for 4 KB (see "Performance compared with UFS and ZFS" below).
@@ -357,7 +372,7 @@ What remains to be done
 
     Make fsync cheaper: today it rewrites the chain up to the volume header every time.
 
-    Decide when bulkfree runs on volumes with heavy writes (more often, or below a free-space threshold).
+    Done (7 December): bulkfree runs by itself below a free-space threshold, and writes wait for it near the reserve. Still open: create and mkdir below the reserve fail at once.
 
     Look into an ENOSPC seen in one directory after a cleanup in emergency mode (gone after a reboot).
 

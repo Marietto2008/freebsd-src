@@ -4,6 +4,8 @@
 
 > **Aggiornamento del 6 dicembre 2026.** Tre limiti elencati sotto non valgono più. L'avvio BIOS funziona: nuovo primo stadio gpthammer2boot (derivato da gptzfsboot) e lettore HAMMER2 in libsa32 per il loader BIOS (commit 4c0c3d1dd, 6b017cb60, 0b1fc1e46). Una radice HAMMER2 dentro GELI (`geli init -g`) si avvia con UEFI e con BIOS, senza modifiche al codice per GELI: il loader chiede la passphrase una volta e passa la chiave al kernel. È girata su hardware vero: un disco fisico con partizione EFI, partizione freebsd-boot e partizione GELI ha avviato un PC con il suo firmware, una volta in modo UEFI e una in modo legacy (CSM). Provata anche la radice su gmirror (due dischi): si avvia, funziona degradata con un disco mancante e poi si risincronizza; dà ridondanza, non autoriparazione. Le righe cambiate sono segnate «(aggiornato il 6 dicembre)»; il resto è il testo del 3 dicembre.
 
+> **Aggiornamento del 7 dicembre 2026.** Bulkfree ora parte da solo: ogni volume montato in scrittura ha un thread del kernel che libera lo spazio dei blocchi vecchi quando lo spazio libero scende sotto il 20%, e una scrittura che trova il volume sotto la riserva lo aspetta invece di fallire con ENOSPC (una prova con fsx segnalata da uno sviluppatore FreeBSD si fermava così). Un difetto vero faceva consumare alle scritture sequenziali piccole molte volte la dimensione del file prima di bulkfree (11 volte con scritture da 4 KB, 5 volte con tar -x): corretto. Corretti anche: S_ISGID lasciato sui file creati da chi non è nel gruppo (lo stesso problema di DragonFly cb7c9133 e di FreeBSD-SA-26:94.tmpfs), ctime non aggiornato dalla scrittura, un panic montando la copia di un volume già montato, e due correzioni prese da DragonFly. Il limite dei boot environment su BIOS e il loader che chiedeva la passphrase GELI di ogni disco sono stati tolti il 6 dicembre. Dettagli (in inglese): hammer2-project/rapporti/fixes-20261207-en.md e GELI-BIOS-mirror-20261206-en.md. Le righe cambiate sono segnate «(aggiornato il 7 dicembre)».
+
 FreeBSD 16-CURRENT ora si avvia da una partizione EFI più un solo volume HAMMER2, con snapshot e boot environment, senza una riga di codice ZFS. Il lavoro è durato dal 21/11 al 03/12/2026: sei fasi a gate, tutte superate, più soak e interoperabilità con DragonFly.
 
 ## Perché l'abbiamo fatto
@@ -81,6 +83,10 @@ Le prove hanno trovato più di venti difetti nel codice di partenza; sette potev
 | bulkfree su un volume fermo | Lo spazio non veniva mai liberato | Prove di userland (P3) |
 | Lettura oltre la stringa a ogni mount | Accesso fuori limite nel kernel | KASAN |
 | Decoder LZ4 e due altri comportamenti indefiniti | Accessi non validi su dati particolari | Fuzzing, UBSan |
+| Blocchi parziali scritti a ogni scrittura piccola (aggiunto il 7 dicembre) | Spazio prima di bulkfree fino a 11 volte la dimensione del file, ENOSPC sui volumi piccoli | Misura dello spazio con dd e tar |
+| S_ISGID lasciato a chi non è nel gruppo (aggiunto il 7 dicembre) | Un utente poteva creare un file set-group-ID per un gruppo di cui non fa parte | DragonFly cb7c9133 |
+| Montaggio della copia di un volume montato (aggiunto il 7 dicembre) | Panic | Immagini di disco clonate |
+| ctime non aggiornato dalla scrittura (aggiunto il 7 dicembre) | Tempo di modifica vecchio in stat | Lettura del codice |
 | Scelta del BE salvata con rename su FAT | Dopo un crash la scelta spariva e il sistema partiva in utente singolo | Crash durante il cambio di BE |
 
 L'ultima riga era un difetto del nostro progetto iniziale, non del vendor: ora il file viene riscritto sul posto.
@@ -102,9 +108,9 @@ Il risultato è una radice completa, tutta a licenza BSD, con una robustezza mis
 Il limite più grande è l'età: è codice di tredici giorni, provato quasi solo in macchine virtuali (su hardware vero dal 6 dicembre, solo l'avvio) e mai usato in produzione.
 
 - **Poco hardware vero** (aggiornato il 6 dicembre). Quasi tutto è girato in bhyve. Su hardware vero è provato solo l'avvio: un PC, un disco, UEFI e BIOS.
-- **Solo amd64** (aggiornato il 6 dicembre). arm64 è stato escluso per scelta. L'avvio UEFI e quello BIOS funzionano, anche con la radice dentro GELI. Su un disco solo BIOS (senza partizione EFI) un boot environment si sceglie dal menu del loader, ma hammer2be activate non può ancora rendere la scelta permanente.
+- **Solo amd64** (aggiornato il 7 dicembre). arm64 è stato escluso per scelta. L'avvio UEFI e quello BIOS funzionano, anche con la radice dentro GELI, e hammer2be activate funziona anche su un disco solo BIOS (la scelta sta nell'ultimo settore della partizione freebsd-boot).
 - **Un solo disco, nessuna autoriparazione.** I checksum scoprono un blocco corrotto ma non possono ripararlo da una copia; mirror e RAID sono possibili solo con GEOM sotto il filesystem (aggiornato il 6 dicembre: radice su gmirror provata, compresi l'avvio degradato e la risincronizzazione).
-- **Lo spazio si libera in differita.** Cancellare un file non restituisce subito lo spazio: serve bulkfree, che periodic lancia ogni giorno e che può richiedere due passate.
+- **Lo spazio si libera in differita** (aggiornato il 7 dicembre). Cancellare o riscrivere un file non restituisce subito lo spazio: serve bulkfree, due passate. Ora parte da solo sotto il 20% di spazio libero, e una scrittura sotto la riserva lo aspetta; fino ad allora df conta anche i blocchi vecchi.
 - **Nessuna misura di prestazioni.** Non c'è ancora un confronto di velocità e di memoria con UFS e ZFS.
 - **Un fork da mantenere.** Le correzioni non sono ancora state proposte a monte (FreeBSD, kusumi, DragonFly). Finché restano qui, ogni aggiornamento del port o di FreeBSD main va riportato a mano.
 - **Pochi occhi.** HAMMER2 ha una comunità piccola: pochi utenti, pochi revisori, poca esperienza raccolta su FreeBSD.
@@ -140,3 +146,4 @@ Prima di proporre HAMMER2 come radice di HyperBSD servono soprattutto la prova s
 - [ ] Proporre le correzioni a monte: kusumi/freebsd_hammer2, DragonFly, FreeBSD (serve l'approvazione).
 - [ ] Misurare velocità e memoria contro UFS e ZFS sullo stesso disco.
 - [ ] Per HyperBSD: un PFS per jail, con snapshot e ritorno indietro per jail.
+- [x] Bulkfree automatico sotto una soglia di spazio libero, con le scritture che lo aspettano vicino alla riserva (7 dicembre). Resta aperto: create e mkdir sotto la riserva falliscono subito.
