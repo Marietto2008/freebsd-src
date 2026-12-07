@@ -1097,6 +1097,14 @@ hammer2_write_file(hammer2_inode_t *ip, struct uio *uio, int ioflag,
 		 *	    appropriately.  If we let the buffer daemons do
 		 *	    it the block allocations will be all over the
 		 *	    map.
+		 *
+		 *	    Only a full block goes to cluster_write(), as in
+		 *	    ffs_write(): it pushes the pending cluster when the
+		 *	    same block is written again, so a partial block would
+		 *	    be written once per write(2).  Every write of a block
+		 *	    allocates new media and leaves the old copy to
+		 *	    bulkfree: sequential 4KB writes used 11 times the file
+		 *	    size, tar -x (10KB writes) 5 times.
 		 */
 		if (ioflag & IO_SYNC) {
 			(void)bwrite(bp);
@@ -1104,10 +1112,11 @@ hammer2_write_file(hammer2_inode_t *ip, struct uio *uio, int ioflag,
 			/* bp->b_flags |= B_CLUSTEROK; */
 			bawrite(bp);
 		} else if ((ioflag & IO_ASYNC) || vm_page_count_severe() ||
-		    buf_dirty_count_severe() || hammer2_wpend_severe()) {
+		    buf_dirty_count_severe() || hammer2_wpend_severe(!endofblk)) {
 			/* bp->b_flags |= B_CLUSTEROK; */
 			bawrite(bp);
-		} else if (vp->v_mount->mnt_flag & MNT_NOCLUSTERW) {
+		} else if (!endofblk ||
+		    (vp->v_mount->mnt_flag & MNT_NOCLUSTERW)) {
 			bdwrite(bp);
 		} else {
 			bp->b_flags |= B_CLUSTEROK;
@@ -1255,7 +1264,7 @@ hammer2_truncate_file(hammer2_inode_t *ip, hammer2_key_t nsize)
 		    NOCRED, &bp) == 0) {
 			bzero((char *)bp->b_data + boff, lblksize - boff);
 			hammer2_wpend_mark(ip, bp);
-			if (hammer2_wpend_severe())
+			if (hammer2_wpend_severe(0))
 				bawrite(bp);
 			else
 				bdwrite(bp);

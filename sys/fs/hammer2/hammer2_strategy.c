@@ -327,10 +327,12 @@ static void hammer2_write_bp(hammer2_chain_t *, char *, int, int, hammer2_tid_t,
  * buffers sized for BKVASIZE (16KB) while ours are up to 64KB, so they
  * cannot keep a domain from filling with logical buffers.  Above a quarter
  * of one domain's hibufspace, hammer2_write_file() writes the buffer in the
- * writer's context, where it may wait.  The total then stays below that
- * quarter plus one buffer per writer, and every domain keeps space that is
- * clean or that the buf daemon can clean without allocating: the device
- * thread and the inline writers get the device buffers they need.
+ * writer's context, where it may wait (a partial block from an eighth more,
+ * see hammer2_wpend_severe()).  The total then stays below that quarter
+ * plus an eighth of it plus one buffer per writer, and every domain keeps
+ * space that is clean or that the buf daemon can clean without allocating:
+ * the device thread and the inline writers get the device buffers they
+ * need.
  *
  * A buffer is counted while B_FS_FLAG1 is set, for the size kept in
  * b_fsprivate3 (b_bufsize can change later): set when it is dirtied, cleared
@@ -432,11 +434,23 @@ hammer2_wpend_reclaim(hammer2_inode_t *ip)
 	}
 }
 
+/*
+ * A partial block (the write does not reach its end) is allowed an eighth
+ * more: writing it now allocates media that the next write(2) of the same
+ * block replaces, and the old copy waits for bulkfree.  A sequential writer
+ * keeps at most one partial block, which it marked once, so the margin is
+ * not used up by appending; many small files each leave one, and past the
+ * margin those are written at once (they are not extended again).
+ */
 int
-hammer2_wpend_severe(void)
+hammer2_wpend_severe(int partial)
 {
+	long lim;
 
-	if (hammer2_wpend <= hibufspace / buf_domain_count() / 4)
+	lim = hibufspace / buf_domain_count() / 4;
+	if (partial)
+		lim += lim / 8;
+	if (hammer2_wpend <= lim)
 		return (0);
 	atomic_add_long(&hammer2_wpend_bawrites, 1);
 	return (1);

@@ -1151,7 +1151,7 @@ void hammer2_bdq_destroy(hammer2_dev_t *);
 void hammer2_wpend_mark(hammer2_inode_t *, struct buf *);
 void hammer2_wpend_discard(hammer2_inode_t *, struct vnode *, off_t, int);
 void hammer2_wpend_reclaim(hammer2_inode_t *);
-int hammer2_wpend_severe(void);
+int hammer2_wpend_severe(int partial);
 void hammer2_dedup_clear(hammer2_dev_t *);
 
 /* hammer2_subr.c */
