@@ -703,10 +703,6 @@ hammer2_ioctl_bulkfree_scan(hammer2_inode_t *ip, void *data)
 {
 	hammer2_ioc_bulkfree_t *bfi = data;
 	hammer2_dev_t *hmp;
-	hammer2_pfs_t *pmp;
-	hammer2_chain_t *vchain;
-	uint64_t hdrsnap;
-	int error = 0, didsnap, etmp, i, n, freeok;
 
 	ip = ip->pmp->iroot;
 
@@ -718,6 +714,23 @@ hammer2_ioctl_bulkfree_scan(hammer2_inode_t *ip, void *data)
 
 	if (hammer2_is_rdonly(ip->pmp->mp))
 		return (EROFS);
+
+	return (hammer2_bulkfree_run(hmp, bfi));
+}
+
+/*
+ * One bulkfree pass over the media of hmp: the HAMMER2IOC_BULKFREE_SCAN
+ * ioctl, and the automatic bulkfree thread (hammer2_bulkfree.c) when free
+ * space runs low.  The caller keeps one PFS mount of hmp busy, so the media
+ * cannot be unmounted under the pass.
+ */
+int
+hammer2_bulkfree_run(hammer2_dev_t *hmp, hammer2_ioc_bulkfree_t *bfi)
+{
+	hammer2_pfs_t *pmp;
+	hammer2_chain_t *vchain;
+	uint64_t hdrsnap;
+	int error = 0, didsnap, etmp, i, n, freeok;
 
 	/*
 	 * Bulkfree has to be serialized to guarantee at least one sync

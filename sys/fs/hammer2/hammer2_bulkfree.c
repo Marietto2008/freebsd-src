@@ -35,6 +35,8 @@
  * SUCH DAMAGE.
  */
 
+#include <sys/kthread.h>
+
 #include "hammer2.h"
 
 /* breadth-first search */
@@ -405,14 +407,120 @@ done:
  * allocated can be specified.  If it is not sufficient multiple topology
  * passes will be made.
  */
+/*
+ * Automatic bulkfree.  HAMMER2 keeps no reference counts on blocks, so the
+ * space of a block that is rewritten or deleted only comes back when a
+ * bulkfree scan finds that nothing references it, two passes later (11 ->
+ * 10 -> 00).  Run only from periodic(8), that left a small volume, or one
+ * under a rewrite-heavy load, out of space while most of it was garbage
+ * (fsx(1) on a 200 KB file filled 1.6 GB and failed with ENOSPC).  So each
+ * read-write media has a thread that looks at the free space every few
+ * seconds and, below vfs.hammer2.autobulkfree_pct, runs two passes, then
+ * waits at least vfs.hammer2.autobulkfree_interval seconds.
+ *
+ * A pass runs as the ioctl does, with one PFS mount of the media busy: the
+ * last PFS cannot be unmounted under it, so hammer2_bulkfree_uninit(),
+ * which runs when the last PFS goes, never waits for a pass.  The mount is
+ * picked with a try-lock on hammer2_mntlk, which the unmount path may hold
+ * while it waits for this thread.
+ */
+#define	H2BF_CHECK	2		/* seconds between free space checks */
+
+static struct mount *
+hammer2_autobulkfree_busy(hammer2_dev_t *hmp)
+{
+	hammer2_pfs_t *pmp;
+	struct mount *mp = NULL;
+	int i;
+
+	if (!sx_try_xlock(&hammer2_mntlk))
+		return (NULL);
+	TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
+		if (pmp->mp == NULL)
+			continue;
+		for (i = 0; i < HAMMER2_MAXCLUSTER; ++i)
+			if (pmp->pfs_hmps[i] == hmp)
+				break;
+		if (i == HAMMER2_MAXCLUSTER)
+			continue;
+		if (vfs_busy(pmp->mp, MBF_NOWAIT) == 0) {
+			mp = pmp->mp;
+			break;
+		}
+	}
+	hammer2_lk_unlock(&hammer2_mntlk);
+	return (mp);
+}
+
+static void
+hammer2_autobulkfree_thread(void *arg)
+{
+	hammer2_dev_t *hmp = arg;
+	hammer2_ioc_bulkfree_t bfi;
+	hammer2_off_t size, free0;
+	struct mount *mp;
+	int last = ticks - hammer2_autobulkfree_interval * hz, pass, error;
+
+	while (!hmp->bf_stop) {
+		tsleep(&hmp->bf_stop, 0, "h2bfwt", H2BF_CHECK * hz);
+		if (hmp->bf_stop)
+			break;
+		if (hammer2_autobulkfree_pct <= 0 || hmp->rdonly)
+			continue;
+		size = hmp->voldata.allocator_size;
+		free0 = hmp->voldata.allocator_free;
+		if (size == 0 || free0 / (size / 100 + 1) >=
+		    (hammer2_off_t)hammer2_autobulkfree_pct)
+			continue;
+		if (ticks - last < hammer2_autobulkfree_interval * hz)
+			continue;
+		if ((mp = hammer2_autobulkfree_busy(hmp)) == NULL)
+			continue;
+		for (pass = 0; pass < 2 && !hmp->bf_stop; ++pass) {
+			bzero(&bfi, sizeof(bfi));
+			/* about 32 KB per GB of media, as hammer2(8) sizes it */
+			bfi.size = (hmp->total_size >> 30) * 32768;
+			if (bfi.size < 8192 * 1024)
+				bfi.size = 8192 * 1024;
+			if (bfi.size > 64 * 1024 * 1024)
+				bfi.size = 64 * 1024 * 1024;
+			error = hammer2_bulkfree_run(hmp, &bfi);
+			if (error)
+				break;
+		}
+		vfs_unbusy(mp);
+		last = ticks;
+		if (error) {
+			hprintf("automatic bulkfree: error %d (free %ju -> "
+			    "%ju MB)\n", error, (uintmax_t)(free0 >> 20),
+			    (uintmax_t)(hmp->voldata.allocator_free >> 20));
+		}
+	}
+	hmp->bf_td = NULL;
+	wakeup(&hmp->bf_td);
+	kthread_exit();
+}
+
 void
 hammer2_bulkfree_init(hammer2_dev_t *hmp)
 {
+	hmp->bf_stop = 0;
+	if (kthread_add(hammer2_autobulkfree_thread, hmp, NULL, &hmp->bf_td,
+	    0, 0, "h2bulkfree") != 0) {
+		hmp->bf_td = NULL;
+		hprintf("cannot start the automatic bulkfree thread\n");
+	}
 }
 
 void
 hammer2_bulkfree_uninit(hammer2_dev_t *hmp)
 {
+	if (hmp->bf_td == NULL)
+		return;
+	hmp->bf_stop = 1;
+	wakeup(&hmp->bf_stop);
+	while (hmp->bf_td != NULL)
+		tsleep(&hmp->bf_td, 0, "h2bfex", hz / 10);
 }
 
 /*

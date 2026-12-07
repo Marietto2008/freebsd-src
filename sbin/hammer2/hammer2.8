@@ -30,7 +30,7 @@
 .\" OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 .\" SUCH DAMAGE.
 .\"
-.Dd October 25, 2024
+.Dd December 7, 2026
 .Dt HAMMER2 8
 .Os
 .Sh NAME
@@ -546,6 +546,23 @@ this value: with 5000, the previous default, a million files took about
 215 seconds, of which about 10 were work.
 Lower it to limit I/O utilization on slow media and CPU utilization when
 the meta-data is mostly cached in memory.
+It is also a loader tunable.
+.It Va vfs.hammer2.autobulkfree_pct "(default 20)"
+Space taken by rewritten or deleted blocks only comes back through
+.Cm bulkfree ,
+so a small volume, or one under a rewrite-heavy load, could run out of space
+while most of it was waiting to be freed.
+Each read-write volume therefore has a kernel thread that checks the free
+space every two seconds and, when it falls below this percentage, runs two
+bulkfree passes by itself.
+0 turns the automatic bulkfree off; the daily
+.Cm cleanup
+of
+.Xr periodic 8
+still runs.
+It is also a loader tunable.
+.It Va vfs.hammer2.autobulkfree_interval "(default 10)"
+Minimum number of seconds between two automatic bulkfree runs.
 It is also a loader tunable.
 .El
 .Sh EXIT STATUS

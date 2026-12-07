@@ -88,6 +88,8 @@ int hammer2_dio_limit = 256;
  * effect on stat/read/create+fsync latency.
  */
 int hammer2_bulkfree_tps = 100000;
+int hammer2_autobulkfree_pct = 20;
+int hammer2_autobulkfree_interval = 10;
 int hammer2_limit_scan_depth;
 int hammer2_limit_saved_chains;
 int hammer2_always_compress;
@@ -126,6 +128,13 @@ SYSCTL_INT(_vfs_hammer2, OID_AUTO, dio_limit, CTLFLAG_RW,
     &hammer2_dio_limit, 0, "Number of dio to keep for reuse");
 SYSCTL_INT(_vfs_hammer2, OID_AUTO, bulkfree_tps, CTLFLAG_RWTUN,
     &hammer2_bulkfree_tps, 0, "Bulkfree maximum scan rate");
+SYSCTL_INT(_vfs_hammer2, OID_AUTO, autobulkfree_pct, CTLFLAG_RWTUN,
+    &hammer2_autobulkfree_pct, 0,
+    "Run bulkfree by itself when free space falls below this percentage "
+    "(0: never)");
+SYSCTL_INT(_vfs_hammer2, OID_AUTO, autobulkfree_interval, CTLFLAG_RWTUN,
+    &hammer2_autobulkfree_interval, 0,
+    "Minimum seconds between two automatic bulkfree runs");
 SYSCTL_INT(_vfs_hammer2, OID_AUTO, limit_scan_depth, CTLFLAG_RW,
     &hammer2_limit_scan_depth, 0, "Bulkfree scan depth limit");
 SYSCTL_INT(_vfs_hammer2, OID_AUTO, limit_saved_chains, CTLFLAG_RW,
