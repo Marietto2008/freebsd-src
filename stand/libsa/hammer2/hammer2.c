@@ -78,6 +78,7 @@
 #include <fs/hammer2/hammer2_disk.h>
 #include <fs/hammer2/hammer2_lz4.h>
 #include <fs/hammer2/hammer2_xxhash.h>
+#include <fs/hammer2/hammer2_dirhash.h>
 
 #include "libhammer2.h"
 
@@ -194,42 +195,7 @@ h2_crc(const void *buf, size_t size)
 static hammer2_key_t
 h2_dirhash(const unsigned char *name, size_t len)
 {
-	const unsigned char *aname = name;
-	uint32_t crcx;
-	uint64_t key;
-	size_t i, j;
-
-	key = 0;
-
-	/* m32 */
-	crcx = 0;
-	for (i = j = 0; i < len; ++i) {
-		if (aname[i] == '.' || aname[i] == '-' || aname[i] == '_' ||
-		    aname[i] == '~') {
-			if (i != j)
-				crcx += h2_crc(aname + j, i - j);
-			j = i + 1;
-		}
-	}
-	if (i != j)
-		crcx += h2_crc(aname + j, i - j);
-
-	/*
-	 * The directory hash utilizes the top 32 bits of the 64-bit key.
-	 * Bit 63 must be set to 1.
-	 */
-	crcx |= 0x80000000U;
-	key |= (uint64_t)crcx << 32;
-
-	/* l16 - crc of entire filename */
-	crcx = h2_crc(aname, len);
-	crcx = crcx ^ (crcx << 16);
-	key |= crcx & 0xFFFF0000U;
-
-	/* Set bit 15, see HAMMER2_DIRHASH_VISIBLE. */
-	key |= 0x8000U;
-
-	return (key);
+	return (hammer2_dirhash_crc((const char *)name, len, h2_crc));
 }
 
 /*
