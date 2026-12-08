@@ -153,7 +153,7 @@ sys/vnode.h	desiredvnodes vfs_cache_lookup vop_stdfdatasync_buf fifo_specops def
 sys/kassert.h	panic
 sys/systm.h	wakeup
 sys/vnode.h	vattr_null vn_get_ino_t vunref vput vrele vref vget vtruncbuf vrecycle vflush vaccess insmntque getnewvnode _vn_lock
-sys/vnode.h	vnode_create_vobject vn_vget_ino vn_seqc_write_begin vn_seqc_write_end vn_rlimit_fsize
+sys/vnode.h	vnode_create_vobject vn_vget_ino vn_seqc_write_begin vn_seqc_write_end vn_rlimit_fsize vhold vdrop
 sys/kassert.h	kassert_panic
 sys/event.h	knote
 sys/vnode.h	vn_printf vn_isdisk_error vn_fsync_buf vn_bmap_seekhole vn_set_state_validate assert_vop_elocked

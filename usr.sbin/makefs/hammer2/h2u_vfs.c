@@ -522,7 +522,7 @@ delmntque(struct vnode *vp)
  * its mount and in the hash, to be found again or reclaimed by vflush().
  * Its memory goes when it is dead and no one holds it.
  */
-static void
+void
 vdrop(struct vnode *vp)
 {
 
@@ -545,6 +545,14 @@ vref(struct vnode *vp)
 	    ("vref: vnode without references"));
 	if (vp->v_usecount++ == 0)
 		vp->v_holdcnt++;
+}
+
+/* As vhold(9): keeps the vnode's memory, as hammer2_vfs_sync_pmp() needs. */
+void
+vhold(struct vnode *vp)
+{
+
+	vp->v_holdcnt++;
 }
 
 /* VOP_INACTIVE at the last use, with the vnode exclusively locked. */

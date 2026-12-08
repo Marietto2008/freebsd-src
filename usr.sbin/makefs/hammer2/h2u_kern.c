@@ -47,6 +47,7 @@
 #include <sys/_task.h>
 #include <sys/buf.h>
 #include <sys/proc.h>
+#include <sys/kthread.h>
 #include <sys/taskqueue.h>
 #include <sys/ucred.h>
 #include <vm/uma.h>
@@ -678,6 +679,30 @@ h2u_pause(const char *wmesg, int timo)
 void
 wakeup(const void *chan __unused)
 {
+}
+
+/*
+ * makefs has one thread.  The only kernel thread hammer2 starts is the
+ * automatic bulkfree of a read-write volume (hammer2_bulkfree_init()):
+ * report success with no thread, so bf_td stays NULL and bulkfree and the
+ * wait for it in write(2) stay off; a new image has nothing to free.
+ */
+int
+kthread_add(void (*func)(void *) __unused, void *arg __unused,
+    struct proc *p __unused, struct thread **newtdp, int flags __unused,
+    int pages __unused, const char *fmt __unused, ...)
+{
+
+	if (newtdp != NULL)
+		*newtdp = NULL;
+	return (0);
+}
+
+void
+kthread_exit(void)
+{
+
+	panic("kthread_exit: makefs starts no kernel thread");
 }
 
 /* There is never memory pressure on the pages of a process that has none. */
