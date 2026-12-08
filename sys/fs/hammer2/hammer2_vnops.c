@@ -1606,12 +1606,19 @@ out:
 	return (error);
 }
 
+/*
+ * The common part of VOP_MKNOD, VOP_MKDIR, VOP_CREATE and VOP_SYMLINK:
+ * create the inode and then its directory entry (dip must be locked before
+ * nip to avoid deadlock), get the new vnode, write a symlink's target, and
+ * update dip's times, and its link count for a directory.
+ */
 static int
-hammer2_mknod(struct vop_mknod_args *ap)
+hammer2_create_entry(struct vnode *dvp, struct componentname *cnp,
+    struct vattr *vap, const char *target, struct vnode **vpp)
 {
-	struct componentname *cnp = ap->a_cnp;
-	struct vnode *dvp = ap->a_dvp;
 	struct vnode *vp;
+	struct uio auio;
+	struct iovec aiov;
 	hammer2_inode_t *dip = VTOI(dvp), *nip;
 	hammer2_tid_t inum;
 	uint64_t mtime;
@@ -1623,15 +1630,11 @@ hammer2_mknod(struct vop_mknod_args *ap)
 	if (hammer2_vfs_enospace(dip, 0, cnp->cn_cred) > 1)
 		return (ENOSPC);
 
-	/*
-	 * Create the device inode and then create the directory entry.
-	 * dip must be locked before nip to avoid deadlock.
-	 */
 	hammer2_trans_init(dip->pmp, 0);
 	inum = hammer2_trans_newinum(dip->pmp);
 
 	hammer2_inode_lock(dip, 0);
-	nip = hammer2_inode_create_normal(dip, ap->a_vap, cnp->cn_cred, inum,
+	nip = hammer2_inode_create_normal(dip, vap, cnp->cn_cred, inum,
 	    &error);
 	if (error)
 		error = hammer2_error_to_errno(error);
@@ -1644,7 +1647,7 @@ hammer2_mknod(struct vop_mknod_args *ap)
 			hammer2_inode_unlock(nip);
 			nip = NULL;
 		}
-		*ap->a_vpp = NULL;
+		*vpp = NULL;
 	} else {
 		/*
 		 * inode_depend() must occur before the igetv() because
@@ -1653,8 +1656,24 @@ hammer2_mknod(struct vop_mknod_args *ap)
 		hammer2_inode_depend(dip, nip); /* before igetv */
 		error = hammer2_igetv(nip, LK_EXCLUSIVE, &vp);
 		if (error == 0)
-			*ap->a_vpp = vp;
+			*vpp = vp;
 		hammer2_inode_unlock(nip);
+	}
+
+	/* Build the softlink. */
+	if (error == 0 && target != NULL) {
+		bzero(&auio, sizeof(auio));
+		bzero(&aiov, sizeof(aiov));
+		auio.uio_iov = &aiov;
+		auio.uio_iovcnt = 1;
+		auio.uio_offset = 0;
+		auio.uio_resid = strlen(target);
+		auio.uio_segflg = UIO_SYSSPACE;
+		auio.uio_rw = UIO_WRITE;
+		auio.uio_td = curthread;
+		aiov.iov_base = __DECONST(void *, target);
+		aiov.iov_len = strlen(target);
+		error = hammer2_write_file(nip, &auio, IO_APPEND, NULL);
 	}
 
 	/*
@@ -1668,80 +1687,7 @@ hammer2_mknod(struct vop_mknod_args *ap)
 		hammer2_inode_modify(dip);
 		dip->meta.mtime = mtime;
 		dip->meta.ctime = mtime;
-		/*hammer2_inode_unlock(dip);*/
-	}
-	hammer2_inode_unlock(dip);
-	hammer2_trans_done(dip->pmp, HAMMER2_TRANS_SIDEQ);
-
-	return (error);
-}
-
-static int
-hammer2_mkdir(struct vop_mkdir_args *ap)
-{
-	struct componentname *cnp = ap->a_cnp;
-	struct vnode *dvp = ap->a_dvp;
-	struct vnode *vp;
-	hammer2_inode_t *dip = VTOI(dvp), *nip;
-	hammer2_tid_t inum;
-	uint64_t mtime;
-	int error;
-
-	if ((nlink_t)dip->meta.nlinks >= HAMMER2_LINK_MAX)
-		return (EMLINK);
-
-	if (dip->pmp->rdonly || (dip->pmp->flags & HAMMER2_PMPF_EMERG))
-		return (EROFS);
-
-	if (hammer2_vfs_enospace(dip, 0, cnp->cn_cred) > 1)
-		return (ENOSPC);
-
-	/*
-	 * Create the directory inode and then create the directory entry.
-	 * dip must be locked before nip to avoid deadlock.
-	 */
-	hammer2_trans_init(dip->pmp, 0);
-	inum = hammer2_trans_newinum(dip->pmp);
-
-	hammer2_inode_lock(dip, 0);
-	nip = hammer2_inode_create_normal(dip, ap->a_vap, cnp->cn_cred, inum,
-	    &error);
-	if (error)
-		error = hammer2_error_to_errno(error);
-	else
-		error = hammer2_dirent_create(dip, cnp->cn_nameptr,
-		    cnp->cn_namelen, nip->meta.inum, nip->meta.type);
-	if (error) {
-		if (nip) {
-			hammer2_inode_unlink_finisher(nip, NULL);
-			hammer2_inode_unlock(nip);
-			nip = NULL;
-		}
-		*ap->a_vpp = NULL;
-	} else {
-		/*
-		 * inode_depend() must occur before the igetv() because
-		 * the igetv() can temporarily release the inode lock.
-		 */
-		hammer2_inode_depend(dip, nip); /* before igetv */
-		error = hammer2_igetv(nip, LK_EXCLUSIVE, &vp);
-		if (error == 0)
-			*ap->a_vpp = vp;
-		hammer2_inode_unlock(nip);
-	}
-
-	/*
-	 * Update dip's mtime.
-	 * We can use a shared inode lock and allow the meta.mtime update
-	 * SMP race.  hammer2_inode_modify() is MPSAFE w/a shared lock.
-	 */
-	if (error == 0) {
-		/*hammer2_inode_lock(dip, HAMMER2_RESOLVE_SHARED);*/
-		hammer2_update_time(&mtime);
-		hammer2_inode_modify(dip);
-		dip->meta.mtime = mtime;
-		dip->meta.ctime = mtime;
-		if (dip->meta.nlinks != 1)
+		if (vap->va_type == VDIR && dip->meta.nlinks != 1)
 			++dip->meta.nlinks;
 		/*hammer2_inode_unlock(dip);*/
 	}
@@ -1752,75 +1698,35 @@ hammer2_mkdir(struct vop_mkdir_args *ap)
 }
 
 static int
+hammer2_mknod(struct vop_mknod_args *ap)
+{
+
+	return (hammer2_create_entry(ap->a_dvp, ap->a_cnp, ap->a_vap, NULL,
+	    ap->a_vpp));
+}
+
+static int
+hammer2_mkdir(struct vop_mkdir_args *ap)
+{
+
+	if ((nlink_t)VTOI(ap->a_dvp)->meta.nlinks >= HAMMER2_LINK_MAX)
+		return (EMLINK);
+
+	return (hammer2_create_entry(ap->a_dvp, ap->a_cnp, ap->a_vap, NULL,
+	    ap->a_vpp));
+}
+
+static int
 hammer2_create(struct vop_create_args *ap)
 {
 	struct componentname *cnp = ap->a_cnp;
-	struct vnode *dvp = ap->a_dvp;
-	struct vnode *vp;
-	hammer2_inode_t *dip = VTOI(dvp), *nip;
-	hammer2_tid_t inum;
-	uint64_t mtime;
 	int error;
 
-	if (dip->pmp->rdonly || (dip->pmp->flags & HAMMER2_PMPF_EMERG))
-		return (EROFS);
-
-	if (hammer2_vfs_enospace(dip, 0, cnp->cn_cred) > 1)
-		return (ENOSPC);
-
-	/*
-	 * Create the regular file inode and then create the directory entry.
-	 * dip must be locked before nip to avoid deadlock.
-	 */
-	hammer2_trans_init(dip->pmp, 0);
-	inum = hammer2_trans_newinum(dip->pmp);
-
-	hammer2_inode_lock(dip, 0);
-	nip = hammer2_inode_create_normal(dip, ap->a_vap, cnp->cn_cred, inum,
-	    &error);
-	if (error)
-		error = hammer2_error_to_errno(error);
-	else
-		error = hammer2_dirent_create(dip, cnp->cn_nameptr,
-		    cnp->cn_namelen, nip->meta.inum, nip->meta.type);
-	if (error) {
-		if (nip) {
-			hammer2_inode_unlink_finisher(nip, NULL);
-			hammer2_inode_unlock(nip);
-			nip = NULL;
-		}
-		*ap->a_vpp = NULL;
-	} else {
-		/*
-		 * inode_depend() must occur before the igetv() because
-		 * the igetv() can temporarily release the inode lock.
-		 */
-		hammer2_inode_depend(dip, nip); /* before igetv */
-		error = hammer2_igetv(nip, LK_EXCLUSIVE, &vp);
-		if (error == 0)
-			*ap->a_vpp = vp;
-		hammer2_inode_unlock(nip);
-	}
-
-	/*
-	 * Update dip's mtime.
-	 * We can use a shared inode lock and allow the meta.mtime update
-	 * SMP race.  hammer2_inode_modify() is MPSAFE w/a shared lock.
-	 */
-	if (error == 0) {
-		/*hammer2_inode_lock(dip, HAMMER2_RESOLVE_SHARED);*/
-		hammer2_update_time(&mtime);
-		hammer2_inode_modify(dip);
-		dip->meta.mtime = mtime;
-		dip->meta.ctime = mtime;
-		/*hammer2_inode_unlock(dip);*/
-	}
-	hammer2_inode_unlock(dip);
-	hammer2_trans_done(dip->pmp, HAMMER2_TRANS_SIDEQ);
-
+	error = hammer2_create_entry(ap->a_dvp, cnp, ap->a_vap, NULL,
+	    ap->a_vpp);
 	if (error == 0)
 		if ((cnp->cn_flags & MAKEENTRY) != 0)
-			cache_enter(dvp, *ap->a_vpp, cnp);
+			cache_enter(ap->a_dvp, *ap->a_vpp, cnp);
 	return (error);
 }
 
@@ -2545,94 +2451,11 @@ hammer2_link(struct vop_link_args *ap)
 static int
 hammer2_symlink(struct vop_symlink_args *ap)
 {
-	struct componentname *cnp = ap->a_cnp;
-	struct vnode *dvp = ap->a_dvp;
-	struct vnode *vp;
-	struct uio auio;
-	struct iovec aiov;
-	hammer2_inode_t *dip = VTOI(dvp), *nip;
-	hammer2_tid_t inum;
-	uint64_t mtime;
-	int error;
-
-	if (dip->pmp->rdonly || (dip->pmp->flags & HAMMER2_PMPF_EMERG))
-		return (EROFS);
-
-	if (hammer2_vfs_enospace(dip, 0, cnp->cn_cred) > 1)
-		return (ENOSPC);
 
 	ap->a_vap->va_type = VLNK; /* enforce type */
 
-	/*
-	 * Create the softlink as an inode and then create the directory entry.
-	 * dip must be locked before nip to avoid deadlock.
-	 */
-	hammer2_trans_init(dip->pmp, 0);
-	inum = hammer2_trans_newinum(dip->pmp);
-
-	hammer2_inode_lock(dip, 0);
-	nip = hammer2_inode_create_normal(dip, ap->a_vap, cnp->cn_cred, inum,
-	    &error);
-	if (error)
-		error = hammer2_error_to_errno(error);
-	else
-		error = hammer2_dirent_create(dip, cnp->cn_nameptr,
-		    cnp->cn_namelen, nip->meta.inum, nip->meta.type);
-	if (error) {
-		if (nip) {
-			hammer2_inode_unlink_finisher(nip, NULL);
-			hammer2_inode_unlock(nip);
-			nip = NULL;
-		}
-		*ap->a_vpp = NULL;
-		hammer2_inode_unlock(dip);
-		hammer2_trans_done(dip->pmp, HAMMER2_TRANS_SIDEQ);
-		return (error);
-	} else {
-		/*
-		 * inode_depend() must occur before the igetv() because
-		 * the igetv() can temporarily release the inode lock.
-		 */
-		hammer2_inode_depend(dip, nip); /* before igetv */
-		error = hammer2_igetv(nip, LK_EXCLUSIVE, &vp);
-		if (error == 0)
-			*ap->a_vpp = vp;
-		hammer2_inode_unlock(nip);
-	}
-
-	/* Build the softlink. */
-	if (error == 0) {
-		bzero(&auio, sizeof(auio));
-		bzero(&aiov, sizeof(aiov));
-		auio.uio_iov = &aiov;
-		auio.uio_iovcnt = 1;
-		auio.uio_offset = 0;
-		auio.uio_resid = strlen(ap->a_target);
-		auio.uio_segflg = UIO_SYSSPACE;
-		auio.uio_rw = UIO_WRITE;
-		auio.uio_td = curthread;
-		aiov.iov_base = __DECONST(void *, ap->a_target);
-		aiov.iov_len = strlen(ap->a_target);
-		error = hammer2_write_file(nip, &auio, IO_APPEND, NULL);
-	}
-
-	/*
-	 * Update dip's mtime.
-	 * We can use a shared inode lock and allow the meta.mtime update
-	 * SMP race.  hammer2_inode_modify() is MPSAFE w/a shared lock.
-	 */
-	if (error == 0) {
-		/*hammer2_inode_lock(dip, HAMMER2_RESOLVE_SHARED);*/
-		hammer2_update_time(&mtime);
-		hammer2_inode_modify(dip);
-		dip->meta.mtime = mtime;
-		dip->meta.ctime = mtime;
-		/*hammer2_inode_unlock(dip);*/
-	}
-	hammer2_inode_unlock(dip);
-	hammer2_trans_done(dip->pmp, HAMMER2_TRANS_SIDEQ);
-
-	return (error);
+	return (hammer2_create_entry(ap->a_dvp, ap->a_cnp, ap->a_vap,
+	    ap->a_target, ap->a_vpp));
 }
 
 static int
