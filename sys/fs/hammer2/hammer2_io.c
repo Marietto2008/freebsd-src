@@ -381,7 +381,22 @@ hammer2_io_putblk(hammer2_io_t **diop)
 					    ~HAMMER2_SEGMASK64;
 					peof -= dio->dbase;
 					bp->b_flags |= B_CLUSTEROK;
-					/* Is cw(devvp) valid in FreeBSD ? */
+					/*
+					 * Valid, but it clusters nothing on
+					 * FreeBSD: cluster_write() sizes the
+					 * cluster with the vnode's mount, and
+					 * devvp's is devfs, whose
+					 * mnt_iosize_max stays DFLTPHYS (one
+					 * 64KB buffer).  cluster_read() in
+					 * hammer2_bread() is capped the same
+					 * way (and devvp's bmap reports no
+					 * run), so device I/O is always 64KB:
+					 * iostat showed 64.0 KB per transfer
+					 * for 1GB written and read, with
+					 * cluster_write 0 and 4.  Raw reads of
+					 * a 2.5" disk ran at the same speed
+					 * with 64KB and 1MB transfers.
+					 */
 					cluster_write_vn(dio->devvp,
 					    dio->clusterw, bp, peof, hce, 0);
 				} else {
